@@ -132,10 +132,63 @@ describe('RemoteProjectTranscript', () => {
 
     await waitFor(() => expect(invoke).toHaveBeenCalledWith(
       'ai:queueRemoteProjectPrompt', ref, 's1', 'Build the level editor', [],
-      { mode: 'agent', effortLevel: 'high', model: 'claude-code:sonnet' },
+      { model: 'claude-code:sonnet' },
     ));
     await waitFor(() => expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe(''));
     expect(invokedChannels().every((channel) => REMOTE_CHANNELS.has(channel))).toBe(true);
+  });
+
+  async function sendPrompt(text: string) {
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: text } });
+    fireEvent.click(screen.getByText('Send'));
+    await waitFor(() => expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe(''));
+  }
+
+  function promptOptions(index: number) {
+    return invoke.mock.calls.filter(([channel]) => channel === 'ai:queueRemoteProjectPrompt')[index]?.[5];
+  }
+
+  it('sends no options for a composer the user has not touched, so the host keeps the session as it is', async () => {
+    mount(<RemoteProjectTranscript projectRef={ref} sessionId="s1" />);
+    act(() => appStore.set(remoteProjectSnapshotAtom('pc:s1'), snapshot('s1')));
+    await screen.findByText('Model claude-code:opus');
+
+    await sendPrompt('first');
+
+    expect(promptOptions(0)).toEqual({});
+  });
+
+  it('sends a change once with the next prompt, then stops, because the host keeps it on the session', async () => {
+    mount(<RemoteProjectTranscript projectRef={ref} sessionId="s1" />);
+    act(() => appStore.set(remoteProjectSnapshotAtom('pc:s1'), snapshot('s1')));
+    await screen.findByText('Model claude-code:opus');
+
+    fireEvent.click(screen.getByText('Pick max effort'));
+    fireEvent.click(screen.getByText('Turn thinking off'));
+    await sendPrompt('first');
+    await sendPrompt('second');
+
+    expect(promptOptions(0)).toEqual({ effortLevel: 'max', thinkingMode: 'disabled' });
+    expect(promptOptions(1)).toEqual({});
+    expect(inputProps.current?.effortLevel).toBe('max');
+    expect(inputProps.current?.thinkingMode).toBe('disabled');
+  });
+
+  it('keeps a change for the retry when the prompt does not reach the host', async () => {
+    mount(<RemoteProjectTranscript projectRef={ref} sessionId="s1" />);
+    act(() => appStore.set(remoteProjectSnapshotAtom('pc:s1'), snapshot('s1')));
+    await screen.findByText('Model claude-code:opus');
+    invoke.mockImplementationOnce(async () => {
+      throw new Error('Error invoking remote method: Error: The sandbox is offline.');
+    });
+
+    fireEvent.click(screen.getByText('Pick max effort'));
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'first' } });
+    fireEvent.click(screen.getByText('Send'));
+    await screen.findByRole('alert');
+    fireEvent.click(screen.getByText('Send'));
+
+    await waitFor(() => expect(promptOptions(1)).toEqual({ effortLevel: 'max' }));
   });
 
   it('shows the sent prompt in the transcript before the host has synced it, then lets the host copy replace it', async () => {

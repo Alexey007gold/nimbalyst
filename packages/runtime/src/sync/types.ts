@@ -691,6 +691,7 @@ export interface RemoteTurnOptions {
   mode?: "agent" | "planning";
   model?: string;
   effortLevel?: import("../ai/server/effortLevels").EffortLevel;
+  thinkingMode?: import("../ai/server/effortLevels").ThinkingMode;
 }
 
 export interface SyncedQueuedPrompt {

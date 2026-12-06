@@ -51,6 +51,56 @@ describe('ingestMobileQueuedPrompts', () => {
     expect(order).toEqual(['publish', 'drive']);
   });
 
+  it("applies each new prompt's options to the session before storing it, in arrival order", async () => {
+    const { deps } = makeDeps();
+    const order: string[] = [];
+    deps.applyOptions = vi.fn(async (_sessionId: string, options: unknown) => {
+      order.push(`apply:${(options as { model: string }).model}`);
+    });
+    deps.createPrompt = vi.fn(async (input: { id: string }) => {
+      order.push(`create:${input.id}`);
+      return input;
+    });
+
+    await ingestMobileQueuedPrompts(deps, 'session-1', [
+      { id: 'mobile-1', prompt: 'one', options: { model: 'claude-code:opus' } },
+      { id: 'mobile-2', prompt: 'two', options: { model: 'claude-code:sonnet' } },
+    ]);
+
+    expect(order).toEqual([
+      'apply:claude-code:opus',
+      'create:mobile-1',
+      'apply:claude-code:sonnet',
+      'create:mobile-2',
+    ]);
+  });
+
+  it('does not apply options again for a prompt it has already stored', async () => {
+    const { existing, deps } = makeDeps();
+    existing.add('mobile-1');
+    deps.applyOptions = vi.fn(async () => {});
+
+    await ingestMobileQueuedPrompts(deps, 'session-1', [{ id: 'mobile-1', prompt: 'one', options: { model: 'claude-code:opus' } }]);
+
+    expect(deps.applyOptions).not.toHaveBeenCalled();
+  });
+
+  it('still stores and drives the prompt when applying its options fails', async () => {
+    const { deps } = makeDeps();
+    deps.applyOptions = vi.fn(async () => {
+      throw new Error('boom');
+    });
+
+    const inserted = await ingestMobileQueuedPrompts(deps, 'session-1', [
+      { id: 'mobile-1', prompt: 'one', options: { effortLevel: 'low' } },
+    ]);
+
+    expect(inserted).toBe(1);
+    expect(deps.createPrompt).toHaveBeenCalledTimes(1);
+    expect(deps.requestDrive).toHaveBeenCalled();
+    expect(deps.logWarn).toHaveBeenCalledWith(expect.stringContaining('boom'));
+  });
+
   it('does not re-insert or re-publish an unchanged pending prompt', async () => {
     const { existing, deps } = makeDeps();
     existing.add('mobile-1');

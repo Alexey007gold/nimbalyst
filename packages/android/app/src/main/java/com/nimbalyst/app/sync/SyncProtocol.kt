@@ -105,6 +105,7 @@ data class RemoteTurnOptions(
     val model: String? = null,
     /** Free-form, so a new level from a newer desktop still decodes. */
     val effortLevel: String? = null,
+    val thinkingMode: String? = null,
 )
 
 data class WireEncryptedAttachment(

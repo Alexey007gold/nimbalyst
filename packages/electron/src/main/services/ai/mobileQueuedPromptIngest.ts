@@ -24,12 +24,15 @@ export interface IncomingQueuedPrompt {
   id: string;
   prompt: string;
   attachments?: any[];
+  options?: unknown;
 }
 
 export interface MobileQueuedPromptIngestDeps {
   /** Existing row for this id, whatever its status — used to dedupe sync replays. */
   getExisting(promptId: string): Promise<{ status: string } | null>;
   createPrompt(input: CreateQueuedPromptInput): Promise<unknown>;
+  /** Apply the model, effort and thinking mode a controller chose with this prompt to its session. */
+  applyOptions?(sessionId: string, options: unknown): Promise<unknown>;
   /** Mirror the session's still-pending rows back onto the sync index. */
   publishQueueState(sessionId: string): Promise<void>;
   /**
@@ -165,6 +168,15 @@ async function ingestQueuedPrompts(
     );
 
     for (const prompt of fresh.values()) {
+      if (prompt.options !== undefined) {
+        try {
+          await deps.applyOptions?.(sessionId, prompt.options);
+        } catch (error) {
+          deps.logWarn(
+            `[AIService] Could not apply options for mobile prompt ${prompt.id}: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      }
       await deps.createPrompt({
         id: prompt.id,
         sessionId,
