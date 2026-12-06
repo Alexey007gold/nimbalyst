@@ -227,6 +227,11 @@ private fun MainApp(navigation: WorkspaceNavigation, sessionStores: SessionDetai
 
     PushOptInPrompt()
 
+    val trustPrompt by app.syncManager.workspaceTrust.pending.collectAsState()
+    trustPrompt?.let { prompt ->
+        WorkspaceTrustDialog(prompt) { choice -> app.syncManager.workspaceTrust.respond(prompt.requestId, choice) }
+    }
+
     // Both panes are movable and keep their saveable state, so crossing the 700dp line
     // (rotation, window resize) moves the same composition instead of rebuilding it:
     // the open transcript, draft, list scroll and filters all survive.
