@@ -22,16 +22,19 @@ enum class GroupKind { STANDALONE, WORKSTREAM, WORKTREE }
 
 enum class TimePeriod { TODAY, YESTERDAY, THIS_WEEK, LAST_WEEK, THIS_MONTH, OLDER }
 
+sealed interface HostScope {
+    data object All : HostScope
+    data class Host(val deviceId: String) : HostScope
+    data object Unattributed : HostScope
+}
+
 /** Everything the list filters on. A change to any field rebuilds the list. */
 data class SessionListFilter(
     val searchText: String = "",
     val phase: PhaseFilter = PhaseFilter.ALL,
     val includeArchived: Boolean = false,
     val metaAgentEnabled: Boolean = false,
-    /** Null lists every machine's sessions. */
-    val hostDeviceId: String? = null,
-    /** Desktop history synced before sessions carried a host stays visible under a desktop. */
-    val includeUnattributedSessions: Boolean = false,
+    val scope: HostScope = HostScope.All,
 )
 
 val SessionEntity.hasUnread: Boolean
@@ -99,11 +102,12 @@ object SessionListGrouping {
 
     fun isVisible(session: SessionEntity, filter: SessionListFilter): Boolean {
         if (!filter.includeArchived && session.isArchived) return false
-        filter.hostDeviceId?.let { host ->
-            val owned = session.hostDeviceId == host ||
-                (filter.includeUnattributedSessions && session.hostDeviceId == null)
-            if (!owned) return false
+        val inScope = when (val scope = filter.scope) {
+            HostScope.All -> true
+            is HostScope.Host -> session.hostDeviceId == scope.deviceId
+            HostScope.Unattributed -> session.hostDeviceId == null
         }
+        if (!inScope) return false
         val query = filter.searchText.trim()
         if (query.isNotEmpty() && session.titleDecrypted?.contains(query, ignoreCase = true) != true) return false
         return true
