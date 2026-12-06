@@ -1,0 +1,8 @@
+{
+  "reason": "unsupported envelope version",
+  "envelope": {
+    "v": 2,
+    "requestId": "req-projects-1",
+    "sealed": "KCgoKCgoKCgoKCgoqYwEC+N/TDJg683fBU+IURIYfoKXZFtjvk3lODC3aBM2vekixASBIzh6H3jWcg=="
+  }
+}

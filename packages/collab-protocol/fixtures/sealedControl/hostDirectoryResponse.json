@@ -1,0 +1,25 @@
+{
+  "messageType": "host-directory-response",
+  "plaintext": {
+    "requestId": "req-dir-1",
+    "path": "C:\\Users\\me",
+    "parent": "C:\\Users",
+    "roots": [
+      "C:\\",
+      "D:\\"
+    ],
+    "entries": [
+      {
+        "name": "app",
+        "path": "C:\\Users\\me\\app"
+      }
+    ],
+    "truncated": true,
+    "error": "Some folders could not be read"
+  },
+  "envelope": {
+    "v": 1,
+    "requestId": "req-dir-1",
+    "sealed": "BAQEBAQEBAQEBAQEIYkIvMDTwKhT9+PhCyYZsIi/7S3/2TqpoF0iEp8+b6krEulmD0zXjj9Sc59oDMzgMMJYcXeyVXC2WfqUAALLNSHN7tE5usL7LA58ActLT7yNItsEZNrq3d9XVTa5FAysaKQA7DMAW1aaAmkHg6rkbl0J/95Pa7WIz6bvuOvWEgwGUWiSB2M8IxuRi5VVAA2nChJbk6hYqIr4Y1gtNwXblsoaxxDUKwjZyXkpCGP+LQYEzpQp8tGd0PBG+UqVRYVuDbIK5J3KLO+V0+9IQW8mjlVeFkZuHY03uEhNaFC1"
+  }
+}

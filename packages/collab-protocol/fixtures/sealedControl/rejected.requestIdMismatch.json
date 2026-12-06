@@ -1,0 +1,8 @@
+{
+  "reason": "envelope requestId differs from the sealed plaintext",
+  "envelope": {
+    "v": 1,
+    "requestId": "req-other",
+    "sealed": "KSkpKSkpKSkpKSkpI2LmG2SOTCycYMaga+ngJdnOPoCzwD5LYqJ9qKERkPWsoASa7C3a+wF8MuzVdw=="
+  }
+}
