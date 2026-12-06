@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import { logger } from '../../utils/logger';
 import { getDefaultAIModel } from '../../utils/store';
 import { createWindow, findWindowByWorkspace } from '../../window/WindowManager';
+import { addProjectToRailInBackground } from '../../window/backgroundRailAdd';
 import { getLocalHostDeviceId, isTargetedAtAnotherDevice, stampSessionHost } from './sessionHostAttribution';
 import { markRemoteCreated } from './remoteCreatedSessions';
 import { createWorkspaceTrustRelay, createWorkspaceTrustRelayDeps, type TrustOutcome } from './workspaceTrustRelay';
@@ -230,15 +231,21 @@ export function registerMobileCreateSessionHandler(
       if (!targetWindow || !workspacePath) {
         // request.projectId should be a workspace path - check if it exists on disk
         if (fs.existsSync(request.projectId)) {
-          logger.main.info('[MobileSync] Opening workspace for mobile session creation:', request.projectId);
-          const newWindow = createWindow(false, true, request.projectId, undefined, { restorePreviousProjects: false });
+          const railWindow = await addProjectToRailInBackground(request.projectId);
+          if (railWindow) {
+            logger.main.info('[MobileSync] Added workspace to an open window for mobile session creation:', request.projectId);
+            targetWindow = railWindow;
+          } else {
+            logger.main.info('[MobileSync] Opening workspace for mobile session creation:', request.projectId);
+            const newWindow = createWindow(false, true, request.projectId, undefined, { restorePreviousProjects: false });
 
-          // Wait for the window to finish loading
-          await new Promise<void>((resolve) => {
-            newWindow.webContents.once('did-finish-load', () => resolve());
-          });
+            // Wait for the window to finish loading
+            await new Promise<void>((resolve) => {
+              newWindow.webContents.once('did-finish-load', () => resolve());
+            });
 
-          targetWindow = newWindow;
+            targetWindow = newWindow;
+          }
           workspacePath = request.projectId;
         } else {
           logger.main.error('[MobileSync] No window found and workspace path does not exist for projectId:', request.projectId);

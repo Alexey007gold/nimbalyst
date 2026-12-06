@@ -8,11 +8,30 @@
  */
 
 import { store } from '../index';
-import { removeProjectFromRail } from '../actions/railProjects';
+import { addProjectToRailInBackground, removeProjectFromRail } from '../actions/railProjects';
+
+interface BackgroundAddRequest {
+  requestId: string;
+  workspacePath: string;
+}
 
 export function initRailProjectListeners(): () => void {
-  return window.electronAPI.on('workspace:rail-release-project', (data: { workspacePath: string }) => {
+  const releaseCleanup = window.electronAPI.on('workspace:rail-release-project', (data: { workspacePath: string }) => {
     if (!data?.workspacePath) return;
     void removeProjectFromRail(store, data.workspacePath);
   });
+
+  const backgroundAddCleanup = window.electronAPI.on('workspace:add-project-in-background', async (data: BackgroundAddRequest) => {
+    if (!data?.requestId || !data?.workspacePath) return;
+    const outcome = await addProjectToRailInBackground(store, data.workspacePath);
+    await window.electronAPI.invoke('workspace:add-project-in-background-result', {
+      requestId: data.requestId,
+      outcome,
+    });
+  });
+
+  return () => {
+    releaseCleanup();
+    backgroundAddCleanup();
+  };
 }

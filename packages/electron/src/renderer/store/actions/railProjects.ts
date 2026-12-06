@@ -33,10 +33,12 @@ export type AddProjectToRailResult = 'added' | 'at-cap' | 'failed';
 export async function addProjectToRail(
   jotaiStore: JotaiStore,
   workspacePath: string,
+  options: { activate?: boolean } = {},
 ): Promise<AddProjectToRailResult> {
+  const activate = options.activate !== false;
   const alreadyInRail = jotaiStore.get(openProjectsAtom).some(p => p.path === workspacePath);
   if (alreadyInRail) {
-    jotaiStore.set(activeWorkspacePathAtom, workspacePath);
+    if (activate) jotaiStore.set(activeWorkspacePathAtom, workspacePath);
     return 'added';
   }
   if (jotaiStore.get(isOpenProjectsAtCapAtom)) return 'at-cap';
@@ -55,7 +57,7 @@ export async function addProjectToRail(
     };
     // `addOpenProjectAtom` flips `activeWorkspacePathAtom` to this path;
     // the atom subscriber dispatches `workspace:set-active` to main.
-    if (!jotaiStore.set(addOpenProjectAtom, project)) {
+    if (!jotaiStore.set(addOpenProjectAtom, project, { activate })) {
       // The limit can change in another window while registration is pending.
       await window.electronAPI.invoke('workspace:unregister-additional', { workspacePath });
       return 'at-cap';
@@ -65,6 +67,20 @@ export async function addProjectToRail(
     console.error('[railProjects] addProjectToRail failed:', err);
     return 'failed';
   }
+}
+
+export type BackgroundRailAddResult = AddProjectToRailResult | 'rail-off';
+
+/**
+ * Add a project to this window's rail on behalf of another device, keeping the
+ * project the user is working in selected.
+ */
+export async function addProjectToRailInBackground(
+  jotaiStore: JotaiStore,
+  workspacePath: string,
+): Promise<BackgroundRailAddResult> {
+  if (!jotaiStore.get(multiProjectModeAtom)) return 'rail-off';
+  return addProjectToRail(jotaiStore, workspacePath, { activate: false });
 }
 
 export type SwitchToProjectResult = AddProjectToRailResult | 'opened-window';

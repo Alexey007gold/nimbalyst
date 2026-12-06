@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 <!-- New features go here -->
-- Window > Remote Machines lists your other desktops, lets you browse their projects and any folder on their disk, and starts Claude sessions there that you can follow, prompt, cancel and answer from the desktop you are using; a folder the other desktop has never trusted is approved from your side.
+- Window > Remote Machines lists your other desktops, lets you browse their projects and any folder on their disk, and starts Claude sessions there that you can follow, prompt, cancel and answer from the desktop you are using; a folder the other desktop has never trusted is approved from your side, and a folder it has no window for is added to its open window's project list without changing what that window shows.
 - Settings > Sync can share this desktop's sync key with another desktop by QR or code, so both read each other's synced sessions; the joining desktop keeps its previous key and republishes its recent sessions under the shared one.
 
 ### Changed

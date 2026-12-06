@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => ({
   grantWorkspaceTrust: vi.fn(async (_path: string) => {}),
   allWindows: [{ id: 1, isDestroyed: () => false }] as Array<{ id: number; isDestroyed: () => boolean }>,
   createWindow: vi.fn(),
+  addProjectToRailInBackground: vi.fn(async (_path: string) => null as unknown),
   requestQueueDrive: vi.fn(),
   publishQueueState: vi.fn(async (_sessionId: string) => {}),
 }));
@@ -40,6 +41,7 @@ vi.mock('../../../window/WindowManager', () => ({
   findWindowByWorkspace: mocks.findWindowByWorkspace,
   windowStates: mocks.windowStates,
 }));
+vi.mock('../../../window/backgroundRailAdd', () => ({ addProjectToRailInBackground: mocks.addProjectToRailInBackground }));
 vi.mock('../sessionHostAttribution', () => ({
   getLocalHostDeviceId: () => 'host-1',
   isTargetedAtAnotherDevice: () => false,
@@ -502,6 +504,7 @@ describe('mobile create-session request handling', () => {
       error: expect.stringMatching(/could not read the folder/i),
     });
     expect(mocks.createWindow).not.toHaveBeenCalled();
+    expect(mocks.addProjectToRailInBackground).not.toHaveBeenCalled();
     expect(mocks.createSession).not.toHaveBeenCalled();
     expect(mocks.queuePrompt).not.toHaveBeenCalled();
   });
@@ -518,6 +521,7 @@ describe('mobile create-session request handling', () => {
   it('opens a project that has no window showing that project, not the saved rail of another window', async () => {
     const folder = mkdtempSync(join(tmpdir(), 'remote-create-'));
     mocks.findWindowByWorkspace.mockReturnValue(undefined);
+    mocks.addProjectToRailInBackground.mockResolvedValue(null);
     mocks.createWindow.mockReturnValue({
       isDestroyed: () => false,
       webContents: { send: vi.fn(), once: (_event: string, callback: () => void) => callback() },
@@ -529,6 +533,33 @@ describe('mobile create-session request handling', () => {
 
     expect(mocks.createWindow).toHaveBeenCalledTimes(1);
     expect(mocks.createWindow).toHaveBeenCalledWith(false, true, folder, undefined, { restorePreviousProjects: false });
+  });
+
+  it('adds a project with no window to the focused window rail instead of opening a window', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'remote-create-'));
+    const railWindow = { isDestroyed: () => false, webContents: { send: vi.fn(), once: vi.fn() } };
+    mocks.findWindowByWorkspace.mockReturnValue(undefined);
+    mocks.addProjectToRailInBackground.mockResolvedValue(railWindow);
+    const { provider, captured } = fakeProvider(vi.fn(async () => ({ published: true, publishedSessionIds: ['session-1'] })));
+    registerMobileCreateSessionHandler(provider as never, requestContext());
+
+    await captured.session!({ requestId: 'req-rail', projectId: folder, initialPrompt: 'Do work' });
+
+    expect(mocks.addProjectToRailInBackground).toHaveBeenCalledWith(folder);
+    expect(mocks.createWindow).not.toHaveBeenCalled();
+    expect(mocks.createSession).toHaveBeenCalledTimes(1);
+    expect(railWindow.webContents.send).toHaveBeenCalledWith('ai:queuedPromptsReceived', expect.objectContaining({ sessionId: 'session-1' }));
+    expect(provider.sendCreateSessionResponse).toHaveBeenCalledWith({ requestId: 'req-rail', success: true, sessionId: 'session-1' });
+  });
+
+  it('does not look for a rail when a window already shows the project', async () => {
+    const { provider, captured } = fakeProvider(vi.fn(async () => ({ published: true, publishedSessionIds: ['session-1'] })));
+    registerMobileCreateSessionHandler(provider as never, requestContext());
+
+    await captured.session!({ requestId: 'req-existing', projectId: '/workspace' });
+
+    expect(mocks.addProjectToRailInBackground).not.toHaveBeenCalled();
+    expect(mocks.createWindow).not.toHaveBeenCalled();
   });
 
   it.each(['personal-sync writes withheld', 'index transport not connected; publish queued until reconnect'])('reports unpublished creation without running its prompt: %s', async reason => {
