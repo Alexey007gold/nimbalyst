@@ -57,6 +57,7 @@ import {
 } from './indexReplicationClient';
 import { deriveTrackerPersonalStateKey } from './trackerPersonalStateKey';
 import { hasPublishableConfig } from './projectConfig';
+import { projectDisplayName } from './projectPathName';
 import { publishWithBoundedRetry } from './indexPublishRetry';
 import { prepareIndexChange } from './prepareIndexChange';
 import { createIndexSendChannel, throwIfUnsent } from './indexSendChannel';
@@ -141,7 +142,7 @@ import type {
 import { filterSessionsForPersonalSync } from './types';
 import type { FleetActivitySnapshot, PushRejectionCause } from '@nimbalyst/collab-protocol';
 import type { SyncedReadReceipt } from '../readReceipts/readReceipts';
-import { aesGcmEncrypt } from './aesGcm';
+import { aesGcmEncrypt, PROJECT_ID_FIXED_IV } from './aesGcm';
 
 /**
  * `readyState` values, spelled out rather than read off the global
@@ -261,17 +262,6 @@ function isIndexClientMetadataOnlyUpdate(metadata: Partial<SyncedSessionMetadata
 // the v0.63.0 mobile-spins-forever regression; the suite in
 // `__tests__/CollabV3Sync.routing.test.ts` pins its classification.
 export { isIndexClientMetadataOnlyUpdate as isIndexClientMetadataOnlyUpdateForTest };
-
-/**
- * Fixed IV for projectId encryption.
- * Using a fixed IV makes encryption deterministic so the same projectId always
- * produces the same ciphertext, allowing the server to deduplicate by encrypted value.
- * This is acceptable because project_ids are not secret (just privacy-sensitive)
- * and the encryption key itself provides the security.
- */
-const PROJECT_ID_FIXED_IV = new Uint8Array([
-  0x70, 0x72, 0x6f, 0x6a, 0x65, 0x63, 0x74, 0x5f, 0x69, 0x64, 0x5f, 0x69 // "project_id_i"
-]);
 
 /**
  * Encrypt a project ID for wire transmission.
@@ -458,10 +448,10 @@ async function decryptProjectIndexEntry(
     try {
       name = await decryptProjectName(proj.encryptedName, proj.nameIv, key);
     } catch {
-      name = projectId.split('/').pop() ?? 'Unknown';
+      name = projectDisplayName(projectId);
     }
   } else {
-    name = projectId.split('/').pop() ?? 'Unknown';
+    name = projectDisplayName(projectId);
   }
 
   return {
@@ -2990,11 +2980,6 @@ export function createCollabV3Sync(config: SyncConfig): SyncProvider {
         // Plaintext relationship/flag fields (incl. agentRole + createdBySessionId
         // for mobile meta-agent grouping). Single source of truth + regression lock:
         // sessionIndexEntryFields.ts / __tests__/sessionIndexEntryFields.test.ts.
-        //
-        // hostDeviceId comes from the row and only from the row. A session
-        // written before host attribution existed stays unattributed: publishing
-        // a row is not evidence of owning it, and two upgraded installs holding
-        // the same pre-upgrade session would otherwise each claim it in turn.
         ...buildSyncedSessionIndexFields(session),
         // The bulk reconciliation query does not count messages (the COUNT join
         // cost seconds on a large database), so `session.messageCount` is a
@@ -4571,6 +4556,8 @@ export function createCollabV3Sync(config: SyncConfig): SyncProvider {
     getPersonalSyncWriteGate(): PersonalSyncWriteGateSnapshot {
       return personalSyncWriteGate.snapshot();
     },
+
+    getUnreadableRowKeys: () => indexProtocolCapability === 'legacy' ? [...legacyUnreadableRows] : indexMirror.unreadableSessionKeys(),
 
     onPersonalSyncWriteGateChange(callback: (snapshot: PersonalSyncWriteGateSnapshot) => void): () => void {
       return personalSyncWriteGate.onChange(callback);

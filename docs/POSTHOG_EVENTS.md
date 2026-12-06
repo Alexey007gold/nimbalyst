@@ -479,6 +479,7 @@ Because the dedup key is the user's *local* date, a user far from the project ti
 | `sync_disabled` | `SyncPanel.tsx` | User disables session sync toggle | `projectCount` (exact number) | (pending release) |  |
 | `sync_qr_pairing_opened` | `SyncPanel.tsx` | User opens the QR pairing modal | None | (pending release) |  |
 | `sync_auth_callback_completed` | `StytchAuthService.ts` | Deep link auth callback completes successfully (authoritative sign-in) | None | (pending release) |  |
+| `sync_seed_replaced` | `CredentialService.ts` | This desktop adopts the sync encryption key shared by another desktop (sent before the credential file is written) | `previousSeedCount` (exact number of retained previous keys) | (pending release) |  |
 
 ### Voice Mode
 

@@ -402,6 +402,24 @@ describe('CollabV3 v2 index replication client', () => {
     provider.disconnectAll();
   });
 
+  it('reports the unreadable session rows of the last index read as session keys', async () => {
+    const encryptionKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
+    const { provider, indexSocket } = await createConnectedProvider(encryptionKey);
+    expect(provider.getUnreadableRowKeys?.()).toEqual([]);
+    const fetching = provider.fetchIndex!();
+    const req = await pageRequest(indexSocket, 0);
+    indexSocket.receive(pageResponse(req.requestId, {
+      entries: [sessionChange('readable', 1), sessionChange('old-key', 2, {
+        encryptedTitle: 'bm90LXJlYWxseS1lbmNyeXB0ZWQ=', titleIv: 'YWJjZGVmZ2hpams=',
+      }), sessionChange('also-readable', 3)],
+      complete: true,
+      cursor: 3,
+    }));
+    await fetching;
+    expect(provider.getUnreadableRowKeys?.()).toEqual(['session:old-key']);
+    provider.disconnectAll();
+  });
+
   it('keeps the v2 skipped count through unreadable and readable broadcasts', async () => {
     const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
     const { provider, indexSocket } = await createConnectedProvider(key);
@@ -1011,6 +1029,7 @@ describe('CollabV3 personal index safety on the legacy full-index path', () => {
     const result = await legacyFetch(provider, indexSocket, [readable, foreign]);
     expect(result.sessions.map(row => row.sessionId)).toEqual(['mine-1']);
     expect(provider.getPersonalSyncWriteGate!().skippedRowCount).toBe(1);
+    expect(provider.getUnreadableRowKeys?.()).toEqual(['session:theirs-1']);
 
     expect(sentOfType(indexSocket, 'indexDelete')).toHaveLength(0);
     expect(provider.getCachedIndexEntry?.('mine-1')?.title).toBe('Readable');

@@ -98,6 +98,8 @@ Twelve built-in provider lanes, plus any agent an extension contributes. Every l
 - AI auto-naming of sessions after first turn
 - Drag-and-drop session reparenting and searchable move actions, with Undo; moves are organizational only and never make a session another session's manager or message either session
 - Session launch history links orchestrating sessions to the sessions they created
+- Remote Machines window (Window menu > Remote Machines...) -- from one desktop, list your account's other online desktops, see the projects each one has, browse any folder on its disk (directories only, hidden folders optional, first 500 entries per folder), and start and drive Claude sessions there without linking the folder to a local project by path; sessions list, transcript, composer (no attachments, slash commands or file mentions yet), cancel, and answering the host's permission, question and plan prompts all run against the host. A folder the host has never trusted is approved from the controlling desktop through a trust dialog (Trust and start / Decline); controllers that cannot answer it, such as the phones and the older "Execution machine" selector, get the previous behaviour after 10 seconds. Catalog and trust messages between desktops are encrypted with the account key. Worktrees on a remote host are not supported
+- Sessions created from a remote request sync back to the controller even when the host's folder is not in its sync-enabled project list (flagged per session; the setting is never changed), and every session a desktop publishes carries that desktop's device id
 
 ## Workstreams
 
@@ -529,6 +531,7 @@ Companion app; pairs with a desktop over encrypted sync. Voice mode is not inclu
 - Application: theme, AI providers, MCP servers, notifications, advanced, beta features, and extensions
 - Account: signed-in accounts, sync-account selection, active zero-knowledge mobile-sync profile, paired devices, and account-attributed shared links
 - Project: sharing/organization attachment, project access, AI provider overrides, agent permissions, tracker config, GitHub, and extensions
+- Share the sync key between desktops (Settings > Sync > mobile section) -- "Share sync key with another desktop" shows a QR code and a copyable code (expires after 15 minutes, never sent to the server); "Join sync from another desktop" accepts it, keeps the previous key as a recoverable artifact, restarts sync and republishes sessions active in the last 30 days (transcripts: 7 days) under the shared key so the other desktop and the phone can read them, with progress and a notice of how many of this desktop's sessions are still unreadable on other devices
 - Tools & Token Cost panel: per-tool-group estimated context-token cost and load policy (eager / on-demand / conditional) across built-in, extension, and user MCP servers; trackers toggle inline; reachable from the AI panel's token meter ("Manage tools")
 - Claude instructions in Tools & Token Cost: inspect the built-in text, save a replacement per agent, disable it, or restore defaults for new Claude Agent and Claude Code CLI sessions. Core tools and session naming stay on.
 - Claude Code: custom executable path, environment variables, effort slider, plan mode, auto-commit, extended context

@@ -162,6 +162,10 @@
       "import": "./dist/sync/collabAssetFormat.js",
       "types": "./dist/sync/collabAssetFormat.d.ts"
     },
+    "./sync/projectPathName": {
+      "import": "./dist/sync/projectPathName.js",
+      "types": "./dist/sync/projectPathName.d.ts"
+    },
     "./sync/collabConnectionDiagnostics": {
       "import": "./dist/sync/collabConnectionDiagnostics.js",
       "types": "./dist/sync/collabConnectionDiagnostics.d.ts"

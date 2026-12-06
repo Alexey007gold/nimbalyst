@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * The phone acts on a create response by opening the session id it names. If
@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
   findWindowByWorkspace: vi.fn(() => undefined as unknown),
   stampSessionHost: vi.fn(async () => {}),
+  markRemoteCreated: vi.fn(async (_sessionId: string) => {}),
   worktreeStore: {
     getAllNames: vi.fn(async () => [] as string[]),
     create: vi.fn(async () => {}),
@@ -21,10 +22,12 @@ const mocks = vi.hoisted(() => ({
   sessionRepoCreate: vi.fn(async () => {}),
   sessionRepoGet: vi.fn(),
   windowStates: new Map<number, { workspacePath?: string }>(),
+  getPermissionMode: vi.fn((_path: string) => 'ask' as string | null),
+  grantWorkspaceTrust: vi.fn(async (_path: string) => {}),
   allWindows: [{ id: 1, isDestroyed: () => false }] as Array<{ id: number; isDestroyed: () => boolean }>,
 }));
 
-vi.mock('../../../utils/logger', () => ({ logger: { main: mocks.logger } }));
+vi.mock('../../../utils/logger', () => ({ logger: { main: mocks.logger, ai: mocks.logger } }));
 vi.mock('../../../utils/store', () => ({ getDefaultAIModel: () => 'claude-code:opus-1m' }));
 vi.mock('../../../window/WindowManager', () => ({
   createWindow: vi.fn(),
@@ -36,6 +39,7 @@ vi.mock('../sessionHostAttribution', () => ({
   isTargetedAtAnotherDevice: () => false,
   stampSessionHost: mocks.stampSessionHost,
 }));
+vi.mock('../remoteCreatedSessions', () => ({ markRemoteCreated: mocks.markRemoteCreated }));
 vi.mock('electron', () => ({
   BrowserWindow: { getAllWindows: () => mocks.allWindows },
 }));
@@ -54,12 +58,22 @@ vi.mock('../../WorktreeStore', () => ({ createWorktreeStore: () => mocks.worktre
 vi.mock('../../RepositoryManager', () => ({ getQueuedPromptsStore: () => ({ create: mocks.queuePrompt }) }));
 vi.mock('../../../database/initialize', () => ({ getDatabase: () => ({}) }));
 vi.mock('../../../file/GitRefWatcher', () => ({ gitRefWatcher: { start: async () => {} } }));
+vi.mock('../../PermissionService', () => ({
+  getPermissionService: () => ({ getPermissionMode: mocks.getPermissionMode }),
+}));
+vi.mock('../../../ipc/PermissionHandlers', () => ({ grantWorkspaceTrust: mocks.grantWorkspaceTrust }));
+
+import { WORKSPACE_TRUST_TIMEOUT_MS, WORKSPACE_TRUST_ACK_TIMEOUT_MS } from '@nimbalyst/collab-protocol';
 
 import {
   registerMobileCreateSessionHandler,
   registerMobileCreateWorktreeHandler,
   type MobileCreateRequestContext,
 } from '../mobileCreateRequestHandlers';
+import { openControlPayload, sealControlPayload } from '../encryptedControlChannel';
+import { setControlChannelKey } from '../../sync/controlChannelKey';
+
+let controlKey: CryptoKey;
 
 type Handler = (request: Record<string, unknown>) => Promise<void>;
 
@@ -74,7 +88,13 @@ function requestContext(): MobileCreateRequestContext {
 function fakeProvider(syncSessionsToIndex: unknown) {
   const captured: { session?: Handler; worktree?: Handler } = {};
   const accepted = new Map<string, { sessionId: string; projectId: string; parentSessionId?: string | null }>();
+  const controlListeners = new Set<(message: Record<string, unknown>) => void>();
   const provider = {
+    sendSessionControlMessage: vi.fn(async (_message: Record<string, unknown>) => {}),
+    onSessionControlMessage: vi.fn((listener: (message: Record<string, unknown>) => void) => {
+      controlListeners.add(listener);
+      return () => { controlListeners.delete(listener); };
+    }),
     onCreateSessionRequest: (handler: Handler) => { captured.session = handler; },
     onCreateWorktreeRequest: (handler: Handler) => { captured.worktree = handler; },
     sendCreateSessionResponse: vi.fn(async (_response: { success: boolean; error?: string; sessionId?: string }) => {}),
@@ -92,11 +112,29 @@ function fakeProvider(syncSessionsToIndex: unknown) {
     getPersonalSyncWriteGate: vi.fn(() => ({ state: 'verified', reason: null, detail: null })),
     isIndexReady: () => true,
   };
-  return { provider, captured };
+  const answerTrust = async (requestId: string, decision: 'trust' | 'decline') => {
+    const payload = await sealControlPayload(controlKey, { requestId, decision });
+    for (const listener of [...controlListeners]) {
+      listener({ sessionId: requestId, type: 'workspace-trust-response', sentBy: 'mobile', timestamp: Date.now(), payload });
+    }
+  };
+  const ackTrust = async (requestId: string) => {
+    const payload = await sealControlPayload(controlKey, { requestId });
+    for (const listener of [...controlListeners]) {
+      listener({ sessionId: requestId, type: 'workspace-trust-ack', sentBy: 'desktop', timestamp: Date.now(), payload });
+    }
+  };
+  return { provider, captured, answerTrust, ackTrust };
 }
 
 describe('mobile create-session request handling', () => {
-  beforeEach(() => {
+  afterEach(() => {
+    setControlChannelKey(null);
+  });
+
+  beforeEach(async () => {
+    controlKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']) as CryptoKey;
+    setControlChannelKey(controlKey);
     vi.clearAllMocks();
     mocks.sessionRepoGet.mockReset().mockImplementation(async () => ({
       id: 'session-1', title: 'Latest title', provider: 'claude-code',
@@ -119,6 +157,107 @@ describe('mobile create-session request handling', () => {
       isDestroyed: () => false,
       webContents: { send: vi.fn(), once: vi.fn() },
     });
+    mocks.getPermissionMode.mockReset().mockReturnValue('ask');
+  });
+
+  it('a trusted folder creates the session without sending a trust request', async () => {
+    const { provider, captured } = fakeProvider(vi.fn(async () => ({ published: true, publishedSessionIds: ['session-1'] })));
+    registerMobileCreateSessionHandler(provider as never, requestContext());
+    await captured.session!({ requestId: 'trusted-folder', projectId: '/workspace' });
+    expect(provider.sendSessionControlMessage).not.toHaveBeenCalled();
+    expect(mocks.createSession).toHaveBeenCalledTimes(1);
+    expect(provider.sendCreateSessionResponse).toHaveBeenCalledWith({ requestId: 'trusted-folder', success: true, sessionId: 'session-1' });
+  });
+
+  it('an untrusted folder waits for the trust decision and creates the session once after trust', async () => {
+    mocks.getPermissionMode.mockReturnValue(null);
+    const { provider, captured, answerTrust } = fakeProvider(vi.fn(async () => ({ published: true, publishedSessionIds: ['session-1'] })));
+    registerMobileCreateSessionHandler(provider as never, requestContext());
+    const handling = captured.session!({ requestId: 'untrusted-folder', projectId: '/workspace' });
+    await vi.waitFor(() => expect(provider.sendSessionControlMessage).toHaveBeenCalledTimes(1));
+    expect(provider.sendSessionControlMessage).toHaveBeenCalledWith(expect.objectContaining({
+      sessionId: 'untrusted-folder',
+      type: 'workspace-trust-request',
+    }));
+    const [trustRequest] = provider.sendSessionControlMessage.mock.calls[0];
+    await expect(openControlPayload(controlKey, trustRequest.payload as Record<string, unknown>)).resolves.toEqual(
+      { requestId: 'untrusted-folder', workspacePath: '/workspace', workspaceName: 'workspace' },
+    );
+    expect(mocks.createSession).not.toHaveBeenCalled();
+    await answerTrust('untrusted-folder', 'trust');
+    await answerTrust('untrusted-folder', 'trust');
+    await handling;
+    expect(mocks.grantWorkspaceTrust).toHaveBeenCalledTimes(1);
+    expect(mocks.grantWorkspaceTrust).toHaveBeenCalledWith('/workspace');
+    expect(mocks.grantWorkspaceTrust.mock.invocationCallOrder[0]).toBeLessThan(mocks.createSession.mock.invocationCallOrder[0]);
+    expect(mocks.createSession).toHaveBeenCalledTimes(1);
+    expect(provider.sendCreateSessionResponse).toHaveBeenCalledWith({ requestId: 'untrusted-folder', success: true, sessionId: 'session-1' });
+  });
+
+  it('a declined trust answers createSessionResponse with an error and creates no session', async () => {
+    mocks.getPermissionMode.mockReturnValue(null);
+    const { provider, captured, answerTrust } = fakeProvider(vi.fn());
+    registerMobileCreateSessionHandler(provider as never, requestContext());
+    const handling = captured.session!({ requestId: 'declined-folder', projectId: '/workspace' });
+    await vi.waitFor(() => expect(provider.sendSessionControlMessage).toHaveBeenCalledTimes(1));
+    await answerTrust('declined-folder', 'decline');
+    await handling;
+    expect(mocks.grantWorkspaceTrust).not.toHaveBeenCalled();
+    expect(mocks.createSession).not.toHaveBeenCalled();
+    expect(provider.sendCreateSessionResponse).toHaveBeenCalledTimes(1);
+    expect(provider.sendCreateSessionResponse).toHaveBeenCalledWith({
+      requestId: 'declined-folder', success: false, error: 'The folder was not trusted on the host.',
+    });
+  });
+
+  it('a timed-out trust answers createSessionResponse with a timeout error and creates no session', async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.getPermissionMode.mockReturnValue(null);
+      const { provider, captured, answerTrust, ackTrust } = fakeProvider(vi.fn());
+      registerMobileCreateSessionHandler(provider as never, requestContext());
+      const handling = captured.session!({ requestId: 'silent-folder', projectId: '/workspace' });
+      await vi.waitFor(() => expect(provider.sendSessionControlMessage).toHaveBeenCalledTimes(1));
+      await ackTrust('silent-folder');
+      await vi.advanceTimersByTimeAsync(WORKSPACE_TRUST_ACK_TIMEOUT_MS);
+      await vi.advanceTimersByTimeAsync(WORKSPACE_TRUST_TIMEOUT_MS / 2);
+      expect(provider.sendCreateSessionResponse).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(WORKSPACE_TRUST_TIMEOUT_MS / 2);
+      await handling;
+      await answerTrust('silent-folder', 'trust');
+      expect(mocks.grantWorkspaceTrust).not.toHaveBeenCalled();
+      expect(mocks.createSession).not.toHaveBeenCalled();
+      expect(provider.sendCreateSessionResponse).toHaveBeenCalledTimes(1);
+      expect(provider.sendCreateSessionResponse).toHaveBeenCalledWith({
+        requestId: 'silent-folder', success: false, error: 'Timed out waiting for trust approval for this folder.',
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('an untrusted folder whose trust request nobody acknowledges creates the session once without an error', async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.getPermissionMode.mockReturnValue(null);
+      const { provider, captured, answerTrust } = fakeProvider(vi.fn(async () => ({ published: true, publishedSessionIds: ['session-1'] })));
+      registerMobileCreateSessionHandler(provider as never, requestContext());
+      const startedAt = Date.now();
+      const handling = captured.session!({ requestId: 'phone-create', projectId: '/workspace' });
+      await vi.waitFor(() => expect(provider.sendSessionControlMessage).toHaveBeenCalledTimes(1));
+      await vi.advanceTimersByTimeAsync(WORKSPACE_TRUST_ACK_TIMEOUT_MS - 1 - (Date.now() - startedAt));
+      expect(mocks.createSession).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await vi.waitFor(() => expect(provider.sendCreateSessionResponse).toHaveBeenCalled());
+      await handling;
+      await answerTrust('phone-create', 'trust');
+      expect(mocks.grantWorkspaceTrust).not.toHaveBeenCalled();
+      expect(mocks.createSession).toHaveBeenCalledTimes(1);
+      expect(provider.sendCreateSessionResponse).toHaveBeenCalledTimes(1);
+      expect(provider.sendCreateSessionResponse).toHaveBeenCalledWith({ requestId: 'phone-create', success: true, sessionId: 'session-1' });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('creates a worktree child with inherited parent and manager in the initial insert', async () => {
@@ -127,6 +266,16 @@ describe('mobile create-session request handling', () => {
     registerMobileCreateSessionHandler(provider as never, requestContext());
     await captured.session!({ requestId: 'child-in-worktree', projectId: '/workspace', parentSessionId: 'parent' });
     expect(mocks.createSession).toHaveBeenCalledWith('claude-code', undefined, '/workspace', undefined, 'claude-code:opus-1m', 'session', 'agent', 'wt', '/workspace/wt', '/workspace', 'standard', 'parent', undefined, 'parent');
+  });
+
+  it('a create request marks the new session remote-created', async () => {
+    const publish = vi.fn(async () => ({ published: true, publishedSessionIds: ['session-1'] }));
+    const { provider, captured } = fakeProvider(publish);
+    registerMobileCreateSessionHandler(provider as never, requestContext());
+    await captured.session!({ requestId: 'remote-create', projectId: '/workspace' });
+    expect(mocks.markRemoteCreated).toHaveBeenCalledWith('session-1');
+    expect(mocks.stampSessionHost.mock.invocationCallOrder[0]).toBeLessThan(mocks.markRemoteCreated.mock.invocationCallOrder[0]);
+    expect(mocks.markRemoteCreated.mock.invocationCallOrder[0]).toBeLessThan(publish.mock.invocationCallOrder[0]);
   });
 
   it('rejects a foreign parent before creating an orphan session', async () => {
@@ -406,6 +555,15 @@ describe('mobile create-worktree request handling', () => {
       requestId: 'req-4',
       success: true,
     });
+  });
+
+  it('a worktree create request marks its new session remote-created', async () => {
+    const { provider, captured } = fakeProvider(vi.fn(async (rows: Array<{ id: string }>) => ({ published: true, publishedSessionIds: [rows[0].id] })));
+    registerMobileCreateWorktreeHandler(provider as never, requestContext());
+    await captured.worktree!({ requestId: 'remote-worktree', projectId: '/workspace' });
+    const [createdSessionId] = mocks.stampSessionHost.mock.calls[0] as unknown as [string];
+    expect(mocks.markRemoteCreated).toHaveBeenCalledWith(createdSessionId);
+    expect(mocks.stampSessionHost.mock.invocationCallOrder[0]).toBeLessThan(mocks.markRemoteCreated.mock.invocationCallOrder[0]);
   });
 
   it('reports a retryable unpublished worktree row as failure', async () => {

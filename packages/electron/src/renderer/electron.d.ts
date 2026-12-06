@@ -909,6 +909,11 @@ interface ElectronAPI {
       encryptionKeySeed: string;
     }>;
     isSecure: () => Promise<boolean>;
+    generateShareCode: () => Promise<{ code: string; expiresAt: number }>;
+    joinWithCode: (code: string) => Promise<
+      | { ok: true; replaced: boolean }
+      | { ok: false; reason: 'malformed' | 'expired' | 'invalid-seed' | 'restart-failed' }
+    >;
   };
 
   // Network utilities

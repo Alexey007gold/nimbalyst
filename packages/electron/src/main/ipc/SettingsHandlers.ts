@@ -46,6 +46,7 @@ import {
     setClaudeCodeApiUpstreamUrl,
     getAgentWorkflowSourceSettings, getAgentWorkflowExportSettings,
     setAgentWorkflowSourceSettings, setAgentWorkflowExportSettings,
+    store,
 } from '../utils/store';
 import { getEnhancedPath } from '../services/shellEnvironment';
 import { logger } from '../utils/logger';
@@ -55,11 +56,15 @@ import { getDialogDefaultPath, rememberDialogSelection } from '../utils/dialogPa
 import { SoundNotificationService } from '../services/SoundNotificationService';
 import { autoUpdaterService } from '../services/autoUpdater';
 import type { OnboardingState } from '../utils/store';
-import { getCredentials, resetCredentials, generateQRPairingPayload, isUsingSecureStorage } from '../services/CredentialService';
+import {
+    getCredentials, resetCredentials, generateQRPairingPayload, isUsingSecureStorage,
+    createSeedShareCode, parseSeedShareCode, adoptSharedSeed,
+} from '../services/CredentialService';
+import { createSeedShareHandlers } from './seedShareHandlers';
 import {
     isSyncProviderReady,
     onSyncStatusChange,
-    triggerIncrementalSync, projectConfigSync,
+    triggerIncrementalSync, projectConfigSync, startSeedJoinMigration,
     updateSleepPrevention,
 } from '../services/SyncManager';
 import { getDocSyncStatusForWorkspace } from '../file/WorkspaceWatcher';
@@ -1371,6 +1376,20 @@ export function registerSettingsHandlers() {
             personalUserId,
         );
     });
+
+    const seedShareHandlers = createSeedShareHandlers({
+        createSeedShareCode,
+        parseSeedShareCode,
+        adoptSharedSeed,
+        setMigrationPending: pending => store.set('seedJoinMigrationPending', pending),
+        reinitializeSync: () => repositoryManager.reinitializeSyncWithNewConfig(),
+        startMigration: startSeedJoinMigration,
+        log: logger.main,
+    });
+
+    safeHandle('credentials:generate-share-code', () => seedShareHandlers.generateShareCode());
+
+    safeHandle('credentials:join-with-code', (_event, code: string) => seedShareHandlers.joinWithCode(code));
 
     // Check if secure storage (keychain) is available
     safeHandle('credentials:is-secure', () => {

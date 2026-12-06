@@ -48,6 +48,17 @@ function broadcastPermissionChange(workspacePath: string): void {
   });
 }
 
+export async function grantWorkspaceTrust(workspacePath: string): Promise<string> {
+  const resolvedPath = await resolveWorkspacePathForPermissions(workspacePath);
+  getPermissionService().trustWorkspace(resolvedPath);
+  logger.main.info('[PermissionHandlers] Workspace trusted:', resolvedPath);
+  broadcastPermissionChange(resolvedPath);
+  void retryBackendModulesAwaitingTrust(getDefaultBackendModuleLifecycleDeps()).catch((error) =>
+    logger.main.error('[PermissionHandlers] Failed to start backend modules after trust:', error)
+  );
+  return resolvedPath;
+}
+
 export function registerPermissionHandlers(): void {
   const permissionService = getPermissionService();
 
@@ -155,17 +166,7 @@ export function registerPermissionHandlers(): void {
     }
 
     try {
-      // Resolve worktree paths to parent project
-      const resolvedPath = await resolveWorkspacePathForPermissions(workspacePath);
-      permissionService.trustWorkspace(resolvedPath);
-      logger.main.info('[PermissionHandlers] Workspace trusted:', resolvedPath);
-
-      // Broadcast using resolved path (parent project for worktrees)
-      // This notifies all windows, which will fetch permissions for their own workspace
-      broadcastPermissionChange(resolvedPath);
-      void retryBackendModulesAwaitingTrust(getDefaultBackendModuleLifecycleDeps()).catch((error) =>
-        logger.main.error('[PermissionHandlers] Failed to start backend modules after trust:', error)
-      );
+      await grantWorkspaceTrust(workspacePath);
       return { success: true };
     } catch (error) {
       logger.main.error('[PermissionHandlers] Failed to trust workspace:', error);

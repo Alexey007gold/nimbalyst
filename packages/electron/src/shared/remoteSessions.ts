@@ -10,3 +10,15 @@ export interface RemoteSessionSnapshot {
   error?: string;
   readOnlyReason?: string;
 }
+
+export interface RemoteProjectRef {
+  hostDeviceId: string;
+  projectId: string;
+}
+
+export interface RemoteTrustRequest {
+  requestId: string;
+  hostDeviceId: string;
+  workspacePath: string;
+  workspaceName: string;
+}

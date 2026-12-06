@@ -5,8 +5,154 @@ vi.mock('../../../utils/store', () => ({ store: { get: vi.fn(), set: vi.fn() } }
 vi.mock('../../../utils/workspaceDetection', () => ({ resolveProjectPath: vi.fn((path: string) => path) }));
 
 import { selectSessionsForIndexSync } from '../selectSessionsForIndexSync';
-import { reconcileSessionIndex } from '../indexReconciliation';
+import { countUnreadableOwnSessions, FORCE_ALL_BATCH_SIZE, reconcileSessionIndex } from '../indexReconciliation';
 import { createTranscriptBackfill } from '../transcriptBackfill';
+
+const DAY = 24 * 60 * 60 * 1000;
+const NOW = 100 * DAY;
+const inSync = (id: string, updatedAt: number) => {
+  const local = { id, workspaceId: '/p', provider: 'claude-code', title: id, messageCount: 4, createdAt: updatedAt, updatedAt };
+  return { local, remote: { ...local, sessionId: id, projectId: '/p', lastMessageAt: updatedAt } };
+};
+const indexOf = (rows: Array<ReturnType<typeof inSync>>) =>
+  ({ complete: true, indexProtocolVersion: 2 as const, sessions: rows.map(row => row.remote), projects: [] });
+
+it('forceAll includes a session whose timestamp and message count match the server', () => {
+  const same = inSync('same', NOW - DAY);
+  expect(selectSessionsForIndexSync([same.local], indexOf([same]), NOW))
+    .toEqual({ sessionsNeedingIndexUpdate: [], sessionsNeedingMessageSync: [] });
+  expect(selectSessionsForIndexSync([same.local], indexOf([same]), NOW, () => false, { forceAll: true }))
+    .toEqual({ sessionsNeedingIndexUpdate: [same.local], sessionsNeedingMessageSync: ['same'] });
+});
+
+it('forceAll still skips sessions outside the 30 day index window', () => {
+  const listed = inSync('listed-old', NOW - 31 * DAY);
+  const unlisted = inSync('unlisted-old', NOW - 31 * DAY);
+  expect(selectSessionsForIndexSync([listed.local, unlisted.local], indexOf([listed]), NOW, () => false, { forceAll: true }))
+    .toEqual({ sessionsNeedingIndexUpdate: [], sessionsNeedingMessageSync: [] });
+});
+
+it('forceAll puts transcript sync only on sessions active within 7 days', () => {
+  const recent = inSync('recent', NOW - 2 * DAY);
+  const older = inSync('older', NOW - 10 * DAY);
+  const result = selectSessionsForIndexSync([recent.local, older.local], indexOf([recent, older]), NOW, () => false, { forceAll: true });
+  expect(result.sessionsNeedingIndexUpdate).toEqual([recent.local, older.local]);
+  expect(result.sessionsNeedingMessageSync).toEqual(['recent']);
+});
+
+it('forceAll still excludes mid-turn sessions', () => {
+  const running = inSync('running', NOW - DAY);
+  const idle = inSync('idle', NOW - DAY);
+  const result = selectSessionsForIndexSync([running.local, idle.local], indexOf([running, idle]), NOW, id => id === 'running', { forceAll: true });
+  expect(result).toEqual({ sessionsNeedingIndexUpdate: [idle.local], sessionsNeedingMessageSync: ['idle'] });
+});
+
+it('countUnreadableOwnSessions counts only keys of the form session:<id> for local ids', () => {
+  const keys = ['session:a', 'session:a', 'project:b', 'b', 'session:foreign', 'session:c', 'file:c'];
+  expect(countUnreadableOwnSessions(['a', 'b', 'c', 'd'], keys)).toBe(2);
+  expect(countUnreadableOwnSessions([], keys)).toBe(0);
+});
+
+it('forceAll republishes every retained session from the start in awaited batches and reports progress', async () => {
+  const rows = Array.from({ length: FORCE_ALL_BATCH_SIZE + 1 }, (_, i) => inSync(`s${i}`, NOW - DAY));
+  const stale = inSync('stale', NOW - 40 * DAY);
+  let release!: () => void;
+  const firstBatchAccepted = new Promise<void>(resolve => { release = resolve; });
+  const publish = vi.fn(async (sessions: Array<{ id: string }>, _options?: { messageSyncRequests?: unknown[] }) => {
+    if (publish.mock.calls.length === 1) await firstBatchAccepted;
+    return { published: true, publishedSessionIds: sessions.map(session => session.id) };
+  });
+  const progress = vi.fn();
+  let state = { projects: [] as string[], sessions: [] as string[] };
+  const backfill = createTranscriptBackfill({ read: () => state, write: next => { state = next; } }, path => path);
+  let finished = false;
+  const pass = reconcileSessionIndex({ forceAll: true, onProgress: progress, syncSessionsToIndex: publish,
+    serverIndex: indexOf([...rows, stale]), loadLocalSessions: async () => [...rows, stale].map(row => row.local),
+    getMessagesForSync: vi.fn(), isProjectEnabled: () => true, isMidTurn: () => false, backfill, now: NOW,
+  }).then(() => { finished = true; });
+  await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(1));
+  expect(publish).toHaveBeenCalledTimes(1);
+  expect(finished).toBe(false);
+  release();
+  await pass;
+  expect(publish).toHaveBeenCalledTimes(2);
+  expect(publish.mock.calls.map(([sessions]) => sessions.length)).toEqual([FORCE_ALL_BATCH_SIZE, 1]);
+  const requests = publish.mock.calls.flatMap(([, options]) => options?.messageSyncRequests ?? []);
+  expect(requests).toEqual(rows.map(row => ({ sessionId: row.local.id, sinceTimestamp: 0 })));
+  expect(progress.mock.calls).toEqual([[0, rows.length], [FORCE_ALL_BATCH_SIZE, rows.length], [rows.length, rows.length]]);
+  expect(state).toEqual({ projects: [], sessions: rows.map(row => row.local.id) });
+});
+
+it('forceAll fails the pass when a batch was not published so the migration can retry', async () => {
+  const row = inSync('s', NOW - DAY);
+  const publish = vi.fn(async () => ({ published: false, reason: 'index transport not connected', retryable: true, publishedSessionIds: [] }));
+  const backfill = createTranscriptBackfill({ read: () => undefined, write: () => {} }, path => path);
+  await expect(reconcileSessionIndex({ forceAll: true, syncSessionsToIndex: publish, serverIndex: indexOf([row]),
+    loadLocalSessions: async () => [row.local], getMessagesForSync: vi.fn(), isProjectEnabled: () => true,
+    isMidTurn: () => false, backfill, now: NOW,
+  })).rejects.toThrow('index transport not connected');
+});
+
+it('forceAll transcripts survive a restart before their uploads settle and stop once delivered', async () => {
+  let persisted: unknown;
+  const storage = { read: () => persisted, write: (next: unknown) => { persisted = structuredClone(next); } };
+  const recent = inSync('recent', NOW - 2 * DAY);
+  const older = inSync('older', NOW - 10 * DAY);
+  const publish = vi.fn(async (sessions: Array<{ id: string }>, _options?: { syncMessages?: boolean; messageSyncRequests?: unknown[]; onTranscriptSynced?: (id: string, outcome: { published: boolean }) => void }) =>
+    ({ published: true, publishedSessionIds: sessions.map(session => session.id) }));
+  const pass = (backfill: ReturnType<typeof createTranscriptBackfill>, forceAll: boolean) => reconcileSessionIndex({
+    forceAll, syncSessionsToIndex: publish, serverIndex: indexOf([recent, older]),
+    loadLocalSessions: async () => [recent.local, older.local], getMessagesForSync: vi.fn(),
+    isProjectEnabled: () => true, isMidTurn: () => false, backfill, now: NOW,
+  });
+  const transcriptRequests = () => publish.mock.calls.flatMap(([, options]) => options?.syncMessages ? options.messageSyncRequests ?? [] : []);
+
+  await pass(createTranscriptBackfill(storage, path => path), true);
+  expect(transcriptRequests()).toEqual([{ sessionId: 'recent', sinceTimestamp: 0 }]);
+
+  publish.mockClear();
+  const restarted = createTranscriptBackfill(storage, path => path);
+  await pass(restarted, false);
+  expect(transcriptRequests()).toEqual([{ sessionId: 'recent', sinceTimestamp: 0 }]);
+  const delivering = publish.mock.calls.find(([, options]) => options?.syncMessages)![1]!;
+  delivering.onTranscriptSynced!('recent', { published: true });
+
+  publish.mockClear();
+  await pass(createTranscriptBackfill(storage, path => path), false);
+  expect(transcriptRequests()).toEqual([]);
+});
+
+it('does not re-request an owed transcript whose upload this process started, until it fails or the process restarts', async () => {
+  let persisted: unknown = { projects: [], sessions: ['owed'] };
+  const storage = { read: () => persisted, write: (next: unknown) => { persisted = structuredClone(next); } };
+  const owed = inSync('owed', NOW - DAY);
+  const publish = vi.fn(async (sessions: Array<{ id: string }>, _options?: { syncMessages?: boolean; messageSyncRequests?: unknown[]; onTranscriptSynced?: (id: string, outcome: { published: boolean; retryable?: boolean }) => void }) =>
+    ({ published: true, publishedSessionIds: sessions.map(session => session.id) }));
+  const pass = (backfill: ReturnType<typeof createTranscriptBackfill>) => reconcileSessionIndex({
+    syncSessionsToIndex: publish, serverIndex: indexOf([owed]), loadLocalSessions: async () => [owed.local],
+    getMessagesForSync: vi.fn(), isProjectEnabled: () => true, isMidTurn: () => false, backfill, now: NOW,
+  });
+  const transcriptRequests = () => publish.mock.calls.flatMap(([, options]) => options?.syncMessages ? options.messageSyncRequests ?? [] : []);
+  const fromZero = [{ sessionId: 'owed', sinceTimestamp: 0 }];
+
+  const running = createTranscriptBackfill(storage, path => path);
+  await pass(running);
+  expect(transcriptRequests()).toEqual(fromZero);
+  const uploading = publish.mock.calls[0][1]!;
+
+  publish.mockClear();
+  await pass(running);
+  expect(transcriptRequests()).toEqual([]);
+
+  publish.mockClear();
+  await pass(createTranscriptBackfill(storage, path => path));
+  expect(transcriptRequests()).toEqual(fromZero);
+
+  publish.mockClear();
+  uploading.onTranscriptSynced!('owed', { published: false, retryable: true });
+  await pass(running);
+  expect(transcriptRequests()).toEqual(fromZero);
+});
 
 it('recovers list entries while leaving held and already-owned transcripts with full backfill', async () => {
   const row = (id: string, workspaceId: string) => ({ id, workspaceId, provider: 'claude-code', title: id, messageCount: 1, createdAt: 1000, updatedAt: 9000 });
@@ -125,6 +271,21 @@ it('marks listed sessions of projects not enabled once, and uploads a marked tra
   expect(syncSessionsToIndex).not.toHaveBeenCalled();
 });
 
+it('never marks or rewrites a remote-created session the loader returned from a project not enabled', async () => {
+  const remote = { id: 'remote', workspaceId: '/off', provider: 'claude-code', title: 'remote', messageCount: 0, createdAt: 1000, updatedAt: 5000 };
+  const serverIndex = { complete: true, projects: [], sessions: [{ ...remote, sessionId: 'remote', projectId: '/off', lastMessageAt: 5000 }] };
+  const syncSessionsToIndex = vi.fn();
+  const loadLocalSessions = vi.fn(async () => [remote]);
+  let state: unknown;
+  await reconcileSessionIndex({
+    syncSessionsToIndex, serverIndex, loadLocalSessions, getMessagesForSync: vi.fn(),
+    backfill: createTranscriptBackfill({ read: () => state, write: next => { state = next; } }, path => path),
+    isProjectEnabled: (workspaceId: string) => workspaceId === '/on', isMidTurn: () => false, now: 10_000,
+  });
+  expect(loadLocalSessions).toHaveBeenCalledTimes(1);
+  expect(syncSessionsToIndex).not.toHaveBeenCalled();
+});
+
 it('re-requests an enabled project\'s earlier transcript from zero until delivery is confirmed, across a restart and after the flag is gone (NIM-7545)', async () => {
   let persisted: unknown;
   const storage = { read: () => persisted, write: (state: unknown) => { persisted = structuredClone(state); } };
@@ -161,4 +322,52 @@ it('re-requests an enabled project\'s earlier transcript from zero until deliver
   syncSessionsToIndex.mockClear();
   await reconcileSessionIndex({ ...base, serverIndex: index(serverRow({})), backfill: createTranscriptBackfill(storage, path => path) });
   expect(syncSessionsToIndex).not.toHaveBeenCalled();
+});
+
+it('forceAll republishes index-only the unreadable rows of local sessions outside enabled projects and reports every local id', async () => {
+  const enabled = inSync('enabled', NOW - DAY);
+  const project = (row: ReturnType<typeof inSync>, workspaceId: string) => ({ ...row.local, workspaceId });
+  const outside = project(inSync('outside', NOW - DAY), '/off');
+  const outsideReadable = project(inSync('outside-readable', NOW - DAY), '/off');
+  const outsideStale = project(inSync('outside-stale', NOW - 31 * DAY), '/off');
+  const outsideRunning = project(inSync('outside-running', NOW - DAY), '/off');
+  const local = [enabled.local, outside, outsideReadable, outsideStale, outsideRunning];
+  const serverIndex = { ...indexOf([enabled]), sessions: [enabled.remote, { ...outsideReadable, sessionId: outsideReadable.id, projectId: '/off', lastMessageAt: NOW - DAY, transcriptSyncDisabled: true }] };
+  const publish = vi.fn(async (sessions: Array<{ id: string }>, _options?: { syncMessages?: boolean }) => ({ published: true, publishedSessionIds: sessions.map(session => session.id) }));
+  const backfill = createTranscriptBackfill({ read: () => undefined, write: () => {} }, path => path);
+
+  const result = await reconcileSessionIndex({ forceAll: true, syncSessionsToIndex: publish, serverIndex,
+    unreadableRowKeys: ['session:outside', 'session:outside-stale', 'session:outside-running', 'session:enabled', 'session:ghost', 'project:/off'],
+    loadLocalSessions: async isProjectEnabled => local.filter(session => isProjectEnabled(session.workspaceId)),
+    getMessagesForSync: vi.fn(), isProjectEnabled: id => id === '/p', isMidTurn: id => id === 'outside-running', backfill, now: NOW,
+  });
+
+  expect(publish).toHaveBeenCalledWith([enabled.local], expect.objectContaining({ syncMessages: true }));
+  expect(publish).toHaveBeenCalledWith([outside], { syncMessages: false });
+  expect(publish.mock.calls.flatMap(([sessions]) => sessions.map(session => session.id)).sort()).toEqual(['enabled', 'outside']);
+  expect([...result.localSessionIds].sort()).toEqual(['enabled', 'outside', 'outside-readable', 'outside-running', 'outside-stale']);
+  expect(countUnreadableOwnSessions(result.localSessionIds, ['session:outside-stale', 'session:ghost'])).toBe(1);
+});
+
+it('forceAll fails the pass when the index-only repair of an unreadable row was not published', async () => {
+  const outside = { ...inSync('outside', NOW - DAY).local, workspaceId: '/off' };
+  const publish = vi.fn(async () => ({ published: false, reason: 'index transport not connected', retryable: true, publishedSessionIds: [] }));
+  const backfill = createTranscriptBackfill({ read: () => undefined, write: () => {} }, path => path);
+  await expect(reconcileSessionIndex({ forceAll: true, syncSessionsToIndex: publish, serverIndex: indexOf([]),
+    unreadableRowKeys: ['session:outside'], loadLocalSessions: async isProjectEnabled => [outside].filter(session => isProjectEnabled(session.workspaceId)),
+    getMessagesForSync: vi.fn(), isProjectEnabled: id => id === '/p', isMidTurn: () => false, backfill, now: NOW,
+  })).rejects.toThrow('index transport not connected');
+});
+
+it('a pass without forceAll ignores unreadable rows outside enabled projects and reports only the loaded ids', async () => {
+  const enabled = inSync('enabled', NOW - DAY);
+  const outside = { ...inSync('outside', NOW - DAY).local, workspaceId: '/off' };
+  const publish = vi.fn(async (sessions: Array<{ id: string }>) => ({ published: true, publishedSessionIds: sessions.map(session => session.id) }));
+  const backfill = createTranscriptBackfill({ read: () => undefined, write: () => {} }, path => path);
+  const result = await reconcileSessionIndex({ syncSessionsToIndex: publish, serverIndex: indexOf([enabled]),
+    unreadableRowKeys: ['session:outside'], loadLocalSessions: async isProjectEnabled => [enabled.local, outside].filter(session => isProjectEnabled(session.workspaceId)),
+    getMessagesForSync: vi.fn(), isProjectEnabled: id => id === '/p', isMidTurn: () => false, backfill, now: NOW,
+  });
+  expect(publish).not.toHaveBeenCalled();
+  expect(result.localSessionIds).toEqual(['enabled']);
 });

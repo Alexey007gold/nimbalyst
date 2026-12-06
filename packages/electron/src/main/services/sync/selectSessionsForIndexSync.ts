@@ -1,4 +1,4 @@
-import { isRetainedSession } from '@nimbalyst/collab-protocol';
+import { isRetainedSession, SESSION_TRANSCRIPT_TTL_MS } from '@nimbalyst/collab-protocol';
 import type { SessionIndexData, SyncProvider } from '@nimbalyst/runtime/sync/types';
 import { decideMissingSession } from './missingSessionPolicy';
 
@@ -18,6 +18,7 @@ export function selectSessionsForIndexSync<T extends SessionIndexData>(
   serverIndex: ServerIndex,
   now = Date.now(),
   isMidTurn: (sessionId: string) => boolean = () => false,
+  options: { forceAll?: boolean } = {},
 ) {
   const tombstonedSessionIds = new Set(serverIndex.deletedSessionIds ?? []);
   const serverSessionMap = new Map(serverIndex.sessions.map(s => [s.sessionId, s]));
@@ -33,7 +34,12 @@ export function selectSessionsForIndexSync<T extends SessionIndexData>(
 
     const serverSession = serverSessionMap.get(localSession.id);
 
-    if (!serverSession) {
+    if (options.forceAll && serverSession && !isMidTurn(localSession.id)) {
+      sessionsNeedingIndexUpdate.push(localSession);
+      if (isRetainedSession(localSession.updatedAt, now, SESSION_TRANSCRIPT_TTL_MS)) {
+        sessionsNeedingMessageSync.push(localSession.id);
+      }
+    } else if (!serverSession) {
       // Missing from the server: deleted elsewhere, never published, or
       // expired by the server TTL. See missingSessionPolicy.ts.
       const decision = decideMissingSession({

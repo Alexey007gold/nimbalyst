@@ -6,6 +6,9 @@ import React, { useState, useEffect } from 'react';
 import { useAtom, useAtomValue } from 'jotai';
 import { MaterialSymbol } from '@nimbalyst/runtime/ui/icons/MaterialSymbol';
 import { QRPairingModal } from './QRPairingModal';
+import { SeedShareModal } from './SeedShareModal';
+import { SeedJoinModal } from './SeedJoinModal';
+import { SeedJoinUnreadableNotice } from './SeedJoinUnreadableNotice';
 import {
   syncConfigAtom,
   setSyncConfigAtom,
@@ -56,6 +59,8 @@ export function SyncPanel({ section }: { section: PersonalSyncSection }) {
 
   const [projects, setProjects] = useState<Project[]>([]);
   const [showQRModal, setShowQRModal] = useState(false);
+  const [showSeedShareModal, setShowSeedShareModal] = useState(false);
+  const [showSeedJoinModal, setShowSeedJoinModal] = useState(false);
   const [pairError, setPairError] = useState<string | null>(null);
   const [, setAuthError] = useState<string | null>(null);
   const stytchAuth = useAtomValue(stytchAuthAtom) ?? { isAuthenticated: false, user: null };
@@ -655,6 +660,29 @@ export function SyncPanel({ section }: { section: PersonalSyncSection }) {
             </div>
           </div>
       )}
+      {stytchAuth.isAuthenticated && (
+          <div className={`sync-desktop-transfer-section provider-panel-section py-4 mb-4 border-b border-[var(--nim-border)] last:border-b-0 last:mb-0 last:pb-0 ${sectionClass('mobile')}`}>
+            <h4 className="provider-panel-section-title text-[15px] font-semibold mb-1 text-[var(--nim-text)]">Another desktop</h4>
+            <p className="text-[11px] text-nim-faint mt-0 mb-3">
+              Move your sync key between desktops with a short-lived code.
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                  className="px-3 py-1.5 bg-nim-secondary text-nim border border-nim rounded-md text-[13px] font-medium cursor-pointer hover:bg-nim-hover"
+                  onClick={() => setShowSeedShareModal(true)}
+              >
+                Share sync key with another desktop
+              </button>
+              <button
+                  className="px-3 py-1.5 bg-nim-secondary text-nim border border-nim rounded-md text-[13px] font-medium cursor-pointer hover:bg-nim-hover"
+                  onClick={() => setShowSeedJoinModal(true)}
+              >
+                Join sync from another desktop
+              </button>
+            </div>
+            <SeedJoinUnreadableNotice />
+          </div>
+      )}
       {pairError && (
           <p className={`sync-mobile-section mt-2 text-[12px] text-nim-error ${sectionClass('mobile')}`}>
             {pairError}
@@ -898,6 +926,14 @@ export function SyncPanel({ section }: { section: PersonalSyncSection }) {
       )}
 
       {/* Modals */}
+      <SeedShareModal
+        isOpen={section === 'mobile' && showSeedShareModal}
+        onClose={() => setShowSeedShareModal(false)}
+      />
+      <SeedJoinModal
+        isOpen={section === 'mobile' && showSeedJoinModal}
+        onClose={() => setShowSeedJoinModal(false)}
+      />
       <QRPairingModal
         isOpen={section !== 'accounts' && section !== 'devices' && showQRModal}
         onClose={() => setShowQRModal(false)}

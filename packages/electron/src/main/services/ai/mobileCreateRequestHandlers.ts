@@ -4,6 +4,8 @@ import { logger } from '../../utils/logger';
 import { getDefaultAIModel } from '../../utils/store';
 import { createWindow, findWindowByWorkspace } from '../../window/WindowManager';
 import { getLocalHostDeviceId, isTargetedAtAnotherDevice, stampSessionHost } from './sessionHostAttribution';
+import { markRemoteCreated } from './remoteCreatedSessions';
+import { createWorkspaceTrustRelay, createWorkspaceTrustRelayDeps, type TrustOutcome } from './workspaceTrustRelay';
 import type { SessionManager } from '@nimbalyst/runtime/ai/server';
 import type { IndexPublishOutcome, SessionIndexData, SyncProvider } from '@nimbalyst/runtime/sync';
 
@@ -117,6 +119,11 @@ function creationUnavailable(provider: SyncProvider): string | null {
   return null;
 }
 
+const UNTRUSTED_FOLDER_ERRORS: Partial<Record<TrustOutcome, string>> = {
+  declined: 'The folder was not trusted on the host.',
+  'timed-out': 'Timed out waiting for trust approval for this folder.',
+};
+
 function unpublishedMessage(outcome: IndexPublishOutcome): string {
   return `The desktop created the session but could not publish it to sync (${outcome.reason ?? 'reason unknown'}). Check the session list before trying again.`;
 }
@@ -143,6 +150,7 @@ export function registerMobileCreateSessionHandler(
   ctx: MobileCreateRequestContext,
 ): void {
   if (!syncProvider.onCreateSessionRequest) return;
+  const trustRelay = createWorkspaceTrustRelay(createWorkspaceTrustRelayDeps(syncProvider));
 
   syncProvider.onCreateSessionRequest(async (request) => {
     const respond = (response: Parameters<NonNullable<SyncProvider['sendCreateSessionResponse']>>[0]) =>
@@ -230,6 +238,18 @@ export function registerMobileCreateSessionHandler(
         }
       }
 
+      const trustOutcome = await trustRelay.ensureTrusted(request.requestId, workspacePath);
+      const untrustedError = UNTRUSTED_FOLDER_ERRORS[trustOutcome];
+      if (untrustedError) {
+        logger.main.warn('[MobileSync] Folder not trusted for mobile session request:', {
+          requestId: request.requestId,
+          workspacePath,
+          trustOutcome,
+        });
+        await respond({ requestId: request.requestId, success: false, error: untrustedError });
+        return;
+      }
+
       // Create the session using the SessionManager
       // Use mobile's provider/model selection if provided, otherwise fall back to desktop defaults
       const resolvedProvider = (request.provider || 'claude-code') as import('@nimbalyst/runtime/ai/server/types').AIProviderType;
@@ -256,6 +276,7 @@ export function registerMobileCreateSessionHandler(
         request.parentSessionId ?? null
       );
       await stampSessionHost(session.id, hostDeviceId);
+      await markRemoteCreated(session.id);
 
       logger.main.info('[MobileSync] Created session for mobile request:', {
         requestId: request.requestId,
@@ -431,6 +452,7 @@ export function registerMobileCreateWorktreeHandler(
         worktreeId: worktree.id,
       });
       await stampSessionHost(sessionId, hostDeviceId);
+      await markRemoteCreated(sessionId);
       logger.main.info('[MobileSync] Worktree session created:', sessionId, 'worktreeId:', worktree.id);
 
       // Step 3: Notify renderer to refresh and set workstream state

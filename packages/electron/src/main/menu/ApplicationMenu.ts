@@ -39,6 +39,7 @@ import {
     isTeamManagementWindowFocused,
     registerTeamManagementFocusChange,
 } from '../window/TeamManagementWindow';
+import { createRemoteMachinesWindow } from '../window/RemoteMachinesWindow';
 import { buildMessagesMenu } from './messagesMenu';
 import { resolveCreateAction, type CreateActionMode } from '../../shared/createActions';
 import { createAIUsageReportWindow } from '../window/AIUsageReportWindow';
@@ -1120,6 +1121,17 @@ export async function createApplicationMenu() {
                             hasKeyboardEquivalent: true,
                         });
                         createTeamManagementWindow();
+                    }
+                },
+                {
+                    label: 'Remote Machines...',
+                    click: () => {
+                        AnalyticsService.getInstance().sendEvent('menu_action_used', {
+                            menu: 'window',
+                            action: 'remote_machines',
+                            hasKeyboardEquivalent: false,
+                        });
+                        createRemoteMachinesWindow();
                     }
                 },
                 {

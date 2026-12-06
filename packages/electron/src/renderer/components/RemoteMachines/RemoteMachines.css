@@ -1,0 +1,13 @@
+.remote-machines-app .remote-machines-titlebar {
+  -webkit-app-region: drag;
+  height: 38px;
+  padding-left: 12px;
+}
+
+.remote-machines-app.remote-machines-app-mac .remote-machines-titlebar {
+  padding-left: 78px;
+}
+
+.remote-machines-app .remote-machines-titlebar button {
+  -webkit-app-region: no-drag;
+}

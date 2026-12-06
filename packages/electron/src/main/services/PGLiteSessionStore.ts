@@ -203,6 +203,35 @@ export interface AllSessionsForSyncOptions {
    * filesystem-independent. Omit to load every project.
    */
   isProjectEnabled?: (workspaceId: string) => boolean;
+  remoteCreatedSessionIds?: readonly string[];
+}
+
+function placeholderList(offset: number, count: number): string {
+  return Array.from({ length: count }, (_, i) => `$${offset + i + 1}`).join(', ');
+}
+
+function readRemoteCreatedFlag(sessionId: string, rawMetadata: unknown): boolean {
+  try {
+    const metadata = typeof rawMetadata === 'string' ? JSON.parse(rawMetadata) : rawMetadata;
+    const flag = metadata?.remoteCreated;
+    return flag === true || flag === 1;
+  } catch {
+    console.warn(`[PGLiteSessionStore] Skipping session ${sessionId} while loading remote-created sessions: unreadable metadata`);
+    return false;
+  }
+}
+
+export async function getRemoteCreatedSessionIds(): Promise<string[]> {
+  if (!moduleDb) {
+    throw new Error('Session store not initialized');
+  }
+  if (moduleEnsureReady) {
+    await moduleEnsureReady();
+  }
+  const { rows } = await moduleDb.query<any>(
+    `SELECT id, metadata FROM ai_sessions WHERE metadata::text LIKE '%remoteCreated%'`
+  );
+  return rows.filter((row: any) => readRemoteCreatedFlag(row.id, row.metadata)).map((row: any) => row.id as string);
 }
 
 export async function getAllSessionsForSync(
@@ -226,6 +255,7 @@ export async function getAllSessionsForSync(
   branchedAt?: number;
   workspaceId?: string;
   workspacePath?: string;
+  hostDeviceId?: string;
   messageCount: number;
   /** False: this query deliberately does not count messages -- see the mapper. */
   messageCountKnown?: boolean;
@@ -257,16 +287,21 @@ export async function getAllSessionsForSync(
     const { rows: projectRows } = await moduleDb.query<any>(
       `SELECT DISTINCT workspace_id FROM ai_sessions WHERE workspace_id IS NOT NULL`
     );
-    projectFilterParams = projectRows
+    const enabledWorkspaceIds = projectRows
       .map((row: any) => row.workspace_id as string)
       .filter((workspaceId: string) => options.isProjectEnabled!(workspaceId));
-    if (projectFilterParams.length === 0) {
+    const remoteCreatedIds = [...new Set(options.remoteCreatedSessionIds ?? [])];
+    if (enabledWorkspaceIds.length === 0 && remoteCreatedIds.length === 0) {
       // No enabled project has any local session. Scanning would return rows
       // that are all filtered out anyway.
       return [];
     }
-    const placeholders = projectFilterParams.map((_, i) => `$${i + 1}`).join(', ');
-    projectFilterSql = `WHERE s.workspace_id IN (${placeholders})`;
+    projectFilterParams = [...enabledWorkspaceIds, ...remoteCreatedIds];
+    const conditions = [
+      ...(enabledWorkspaceIds.length > 0 ? [`s.workspace_id IN (${placeholderList(0, enabledWorkspaceIds.length)})`] : []),
+      ...(remoteCreatedIds.length > 0 ? [`s.id IN (${placeholderList(enabledWorkspaceIds.length, remoteCreatedIds.length)})`] : []),
+    ];
+    projectFilterSql = `WHERE ${conditions.join(' OR ')}`;
   }
 
   const queryStart = performance.now();

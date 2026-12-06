@@ -12,7 +12,7 @@ it('uploads only sessions in enabled projects, worktrees included, and follows S
   const getWorkspaceId = vi.fn(async (id: string) => workspaces[id]);
   let enabled = ['/repo'];
   const resolve = vi.fn((path: string) => path.replace(/_worktrees\/.*$/, ''));
-  const allowed = createLiveSessionSyncFilter(getWorkspaceId, () => enabled, resolve);
+  const allowed = createLiveSessionSyncFilter(getWorkspaceId, { getEnabledProjects: () => enabled, resolve });
 
   expect(await allowed('a')).toBe(true);
   expect(await allowed('wt')).toBe(true);
@@ -33,13 +33,13 @@ it('marks transcripts withheld for projects not enabled, held right after enabli
   const resolve = (path: string) => path.replace(/_worktrees\/.*$/, '');
   let enabled: string[] = [];
   const backfill = createTranscriptBackfill(storage, resolve);
-  const isDisabled = createTranscriptSyncDisabledPredicate(backfill, () => enabled, resolve);
+  const isDisabled = createTranscriptSyncDisabledPredicate({ backfill, getEnabledProjects: () => enabled, resolve });
   expect(isDisabled('/repo', 's1')).toBe(true);
 
   // Enabling holds the mark until a reconcile has read the server, across a restart.
   backfill.holdProjects(['/repo']);
   enabled = ['/repo'];
-  const afterRestart = createTranscriptSyncDisabledPredicate(createTranscriptBackfill(storage, resolve), () => enabled, resolve);
+  const afterRestart = createTranscriptSyncDisabledPredicate({ backfill: createTranscriptBackfill(storage, resolve), getEnabledProjects: () => enabled, resolve });
   expect(afterRestart('/repo', 's1')).toBe(true);
   expect(afterRestart('/repo_worktrees/fix', 's2')).toBe(true);
 
@@ -57,4 +57,26 @@ it('marks transcripts withheld for projects not enabled, held right after enabli
 
   enabled = [];
   expect(isDisabled('/repo', 's2')).toBe(true);
+});
+
+it('createLiveSessionSyncFilter and createTranscriptSyncDisabledPredicate let a remote-created session through', async () => {
+  const getWorkspaceId = vi.fn(async () => '/not-enabled');
+  const isRemoteCreated = (id: string) => id === 'remote';
+  const allowed = createLiveSessionSyncFilter(getWorkspaceId, { getEnabledProjects: () => ['/repo'], isRemoteCreated });
+  expect(await allowed('remote')).toBe(true);
+  expect(await allowed('local')).toBe(false);
+  const backfill = { isWithheld: vi.fn(() => false) };
+  const isDisabled = createTranscriptSyncDisabledPredicate({ backfill, getEnabledProjects: () => ['/repo'], isRemoteCreated });
+  expect(isDisabled('/not-enabled', 'remote')).toBe(false);
+  expect(isDisabled('/not-enabled', 'local')).toBe(true);
+  backfill.isWithheld.mockReturnValue(true);
+  expect(isDisabled('/not-enabled', 'remote')).toBe(true);
+});
+
+it('createLiveSessionSyncFilter and createTranscriptSyncDisabledPredicate behave as before when isRemoteCreated is omitted', async () => {
+  const allowed = createLiveSessionSyncFilter(async () => '/not-enabled', { getEnabledProjects: () => ['/repo'] });
+  expect(await allowed('remote')).toBe(false);
+  const isDisabled = createTranscriptSyncDisabledPredicate({ backfill: { isWithheld: () => false }, getEnabledProjects: () => ['/repo'] });
+  expect(isDisabled('/not-enabled', 'remote')).toBe(true);
+  expect(isDisabled('/repo', 'remote')).toBe(false);
 });

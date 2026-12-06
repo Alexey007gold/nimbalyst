@@ -8,10 +8,86 @@ import type { SessionMeta } from '@nimbalyst/runtime/ai/adapters/sessionStore';
 import type { DeviceInfo, SyncProvider } from '@nimbalyst/runtime/sync/types';
 import { isSessionConnectionRefused } from '@nimbalyst/runtime/sync/SyncedSessionStore';
 
+import type { EncryptedAttachment, RemoteTurnOptions, SessionControlMessage } from '@nimbalyst/runtime/sync/types';
+import {
+  HOST_DIRECTORY_ENTRY_CAP,
+  WORKSPACE_TRUST_TIMEOUT_MS,
+  type HostDirectoryEntry,
+  type HostDirectoryResult,
+  type HostProject,
+} from '@nimbalyst/collab-protocol';
+import { createEncryptedControlChannel, type EncryptedControlChannel } from './encryptedControlChannel';
+import { getControlChannelKey } from '../sync/controlChannelKey';
+
 type IndexEntry = NonNullable<Awaited<ReturnType<NonNullable<SyncProvider['fetchIndex']>>>>['sessions'][number];
-import type { RemoteSessionSnapshot } from '../../../shared/remoteSessions';
+import type { RemoteProjectRef, RemoteSessionSnapshot, RemoteTrustRequest } from '../../../shared/remoteSessions';
 import { aesGcmDecrypt } from '@nimbalyst/runtime/sync/aesGcm';
-export type { RemoteSessionSnapshot } from '../../../shared/remoteSessions';
+export type { RemoteProjectRef, RemoteSessionSnapshot, RemoteTrustRequest } from '../../../shared/remoteSessions';
+
+export type CatalogCarrier = 'per-request' | 'host-owned';
+export const CATALOG_CARRIER_SESSION_ID: CatalogCarrier = 'per-request';
+
+const NO_ANSWER_ERROR = 'The remote machine did not answer. Check its status before retrying.';
+const CATALOG_TIMEOUT_MS = 15_000;
+const CREATE_TIMEOUT_MS = 60_000;
+const TRUST_CREATE_TIMEOUT_MS = WORKSPACE_TRUST_TIMEOUT_MS + 30_000;
+const TRUST_NOT_PENDING_ERROR = 'This trust request is no longer pending.';
+
+interface PendingCreate {
+  hostDeviceId: string;
+  trustRequestReceived: boolean;
+  arm(ms: number): void;
+  cancel(error: Error): void;
+}
+
+const SYNC_CHANGED_ERROR = 'Session sync changed.';
+
+interface HierarchyCounts {
+  children: Map<string, number>;
+  descendants: Map<string, number>;
+}
+
+interface PromptStaging {
+  prepare(prompt: string): Promise<string>;
+  encrypt?(attachments: ChatAttachment[], key: CryptoKey): Promise<EncryptedAttachment[]>;
+}
+
+function isString(value: unknown): value is string {
+  return typeof value === 'string';
+}
+
+function parseHostProject(value: unknown): HostProject | null {
+  const project = value as Partial<HostProject> | null;
+  if (!project || !isString(project.path) || !isString(project.name)) return null;
+  const lastActivityAt = typeof project.lastActivityAt === 'number' ? project.lastActivityAt : null;
+  return { path: project.path, name: project.name, isOpen: project.isOpen === true, lastActivityAt };
+}
+
+function parseDirectoryEntry(value: unknown): HostDirectoryEntry | null {
+  const entry = value as Partial<HostDirectoryEntry> | null;
+  if (!entry || !isString(entry.name) || !isString(entry.path)) return null;
+  return { name: entry.name, path: entry.path };
+}
+
+function parseDirectoryResult(payload: Record<string, unknown>, requestId: string): HostDirectoryResult {
+  const entries = Array.isArray(payload.entries) ? payload.entries : [];
+  const roots = Array.isArray(payload.roots) ? payload.roots : [];
+  return {
+    requestId,
+    path: isString(payload.path) ? payload.path : null,
+    parent: isString(payload.parent) ? payload.parent : null,
+    roots: roots.filter(isString),
+    entries: entries.map(parseDirectoryEntry).filter((entry): entry is HostDirectoryEntry => !!entry).slice(0, HOST_DIRECTORY_ENTRY_CAP),
+    truncated: payload.truncated === true || entries.length > HOST_DIRECTORY_ENTRY_CAP,
+    ...(isString(payload.error) && payload.error ? { error: payload.error } : {}),
+  };
+}
+
+function assertRef(ref: RemoteProjectRef): void {
+  if (!ref || !isString(ref.hostDeviceId) || !ref.hostDeviceId || !isString(ref.projectId) || !ref.projectId) {
+    throw new Error('A remote project needs a host device and a project.');
+  }
+}
 interface Observation {
   entry: IndexEntry;
   rows: Map<number, RawMessage>;
@@ -38,18 +114,29 @@ export class RemoteSessionMirror {
   private refreshInFlight?: Promise<void>;
   private refreshedAt = 0;
   private queueWrites = new Map<string, Promise<unknown>>();
+  private control?: { provider: SyncProvider; channel: EncryptedControlChannel };
+  private pendingCreates = new Map<string, PendingCreate>();
+  private pendingCatalogCalls = new Set<(error: Error) => void>();
+  private trustRequests = new Map<string, RemoteTrustRequest>();
+  private trustListeners = new Set<(request: RemoteTrustRequest) => void>();
   constructor(private readonly deps: {
     preparePrompt?(prompt: string, workspace: string): Promise<string>;
-    encryptAttachments?(attachments: ChatAttachment[], workspace: string, key: CryptoKey): Promise<import("@nimbalyst/runtime/sync/types").EncryptedAttachment[]>;
+    encryptAttachments?(attachments: ChatAttachment[], workspace: string, key: CryptoKey): Promise<EncryptedAttachment[]>;
+    encryptProjectAttachments?(attachments: ChatAttachment[], ref: RemoteProjectRef, key: CryptoKey): Promise<EncryptedAttachment[]>;
     localSessionIds(workspace: string): Promise<Set<string>>;
     configuredHostIds?(): Set<string>;
     hasLocalSession(id: string): Promise<boolean>;
     listChanged(workspacePath: string, sessionId: string): void;
+    catalogCarrier?: CatalogCarrier;
   }) {}
 
   setProvider(provider: SyncProvider | null, encryptionKey: CryptoKey | null = null): void {
     this.encryptionKey = encryptionKey;
     if (provider === this.provider) return;
+    for (const pending of [...this.pendingCreates.values()]) pending.cancel(new Error(SYNC_CHANGED_ERROR));
+    for (const cancel of [...this.pendingCatalogCalls]) cancel(new Error(SYNC_CHANGED_ERROR));
+    this.control = undefined;
+    this.trustRequests.clear();
     this.unlistenIndex?.();
     this.unlistenDevices?.();
     for (const [id, observation] of this.observations) {
@@ -116,11 +203,7 @@ export class RemoteSessionMirror {
     try { await attempt; }
     finally { if (this.refreshInFlight === attempt) this.refreshInFlight = undefined; }
   }
-  async list(workspacePath: string, local: SessionMeta[]): Promise<SessionMeta[]> {
-    try { await this.refresh(); } catch { /* Local history remains usable offline. */ }
-    const ids = new Set(local.map(entry => entry.id));
-    const provider = this.provider;
-    const remote: SessionMeta[] = [];
+  private hierarchyCounts(): HierarchyCounts {
     const childCounts = new Map<string, number>();
     const descendantCounts = new Map<string, number>();
     for (const child of this.entries.values()) {
@@ -138,22 +221,65 @@ export class RemoteSessionMirror {
         parentId = parent.parentSessionId;
       }
     }
-    for (const entry of this.entries.values()) {
-      if (entry.projectId !== workspacePath || ids.has(entry.sessionId)) continue;
-      if (await this.deps.hasLocalSession(entry.sessionId)) continue;
-      if (this.provider !== provider) return local;
-      remote.push({
-        id: entry.sessionId, title: entry.title || 'Sandbox session', provider: entry.provider,
-        model: entry.model, sessionType: entry.sessionType === 'workstream' ? 'workstream' : entry.sessionType === 'blitz' ? 'blitz' : 'session', mode: entry.mode ?? 'agent',
-        workspaceId: workspacePath, worktreeId: null, parentSessionId: entry.parentSessionId ?? null,
-        childCount: childCounts.get(`${entry.hostDeviceId}:${entry.sessionId}`) ?? 0, uncommittedCount: 0, createdAt: entry.createdAt, updatedAt: entry.updatedAt,
-        descendantCount: descendantCounts.get(`${entry.hostDeviceId}:${entry.sessionId}`) ?? 0,
-        createdBySessionId: entry.createdBySessionId ?? null,
-        messageCount: entry.messageCount, isArchived: !!entry.isArchived, isPinned: !!entry.isPinned,
-        remoteHostDeviceId: entry.hostDeviceId,
-      });
+    return { children: childCounts, descendants: descendantCounts };
+  }
+  private sessionMeta(entry: IndexEntry, counts: HierarchyCounts): SessionMeta {
+    const key = `${entry.hostDeviceId}:${entry.sessionId}`;
+    return {
+      id: entry.sessionId, title: entry.title || 'Sandbox session', provider: entry.provider,
+      model: entry.model, sessionType: entry.sessionType === 'workstream' ? 'workstream' : entry.sessionType === 'blitz' ? 'blitz' : 'session', mode: entry.mode ?? 'agent',
+      workspaceId: entry.projectId, worktreeId: null, parentSessionId: entry.parentSessionId ?? null,
+      childCount: counts.children.get(key) ?? 0, uncommittedCount: 0, createdAt: entry.createdAt, updatedAt: entry.updatedAt,
+      descendantCount: counts.descendants.get(key) ?? 0,
+      createdBySessionId: entry.createdBySessionId ?? null,
+      messageCount: entry.messageCount, isArchived: !!entry.isArchived, isPinned: !!entry.isPinned,
+      remoteHostDeviceId: entry.hostDeviceId,
+    };
+  }
+  private async listedEntries(entries: IndexEntry[], skip: Set<string>): Promise<SessionMeta[] | null> {
+    const provider = this.provider;
+    const counts = this.hierarchyCounts();
+    const rows: SessionMeta[] = [];
+    for (const entry of entries) {
+      if (skip.has(entry.sessionId) || await this.deps.hasLocalSession(entry.sessionId)) continue;
+      if (this.provider !== provider) return null;
+      rows.push(this.sessionMeta(entry, counts));
     }
+    return rows;
+  }
+  async list(workspacePath: string, local: SessionMeta[]): Promise<SessionMeta[]> {
+    await this.refresh().catch(() => undefined);
+    const remote = await this.listedEntries([...this.entries.values()].filter(entry => entry.projectId === workspacePath), new Set(local.map(entry => entry.id)));
+    if (!remote) return local;
     return [...local, ...remote].sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+  async listProject(ref: RemoteProjectRef): Promise<SessionMeta[]> {
+    assertRef(ref);
+    await this.refresh().catch(() => undefined);
+    const rows = await this.listedEntries(this.entriesForRef(ref), new Set());
+    return (rows ?? []).sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+  private entriesForRef(ref: RemoteProjectRef): IndexEntry[] {
+    return [...this.entries.values()].filter(entry => entry.hostDeviceId === ref.hostDeviceId && entry.projectId === ref.projectId);
+  }
+  private async requireEntryForRef(ref: RemoteProjectRef, id: string): Promise<IndexEntry> {
+    assertRef(ref);
+    const provider = this.provider;
+    await this.refresh();
+    const entry = this.entries.get(id);
+    if (!entry || !this.isRemoteHost(entry.hostDeviceId) || entry.hostDeviceId !== ref.hostDeviceId || entry.projectId !== ref.projectId || await this.deps.hasLocalSession(id)) {
+      throw new Error('This remote session is not available in this project.');
+    }
+    if (provider !== this.provider) throw new Error('Session sync changed. Reopen this remote session.');
+    return entry;
+  }
+  async getProjectSession(ref: RemoteProjectRef, id: string): Promise<SessionData | null> {
+    assertRef(ref);
+    if (await this.deps.hasLocalSession(id)) return null;
+    try { await this.refresh(); } catch { return null; }
+    const entry = this.entries.get(id);
+    if (!entry || entry.hostDeviceId !== ref.hostDeviceId || entry.projectId !== ref.projectId) return null;
+    return this.sessionData(await this.requireEntryForRef(ref, id), []);
   }
   private async requireEntry(id: string, workspace: string): Promise<IndexEntry> {
     const provider = this.provider;
@@ -226,7 +352,12 @@ export class RemoteSessionMirror {
     }, 150);
   }
   async watch(id: string, workspace: string, listener: (snapshot: RemoteSessionSnapshot) => void): Promise<() => void> {
-    const entry = await this.requireEntry(id, workspace);
+    return this.observe(id, await this.requireEntry(id, workspace), listener);
+  }
+  async watchProjectSession(ref: RemoteProjectRef, id: string, listener: (snapshot: RemoteSessionSnapshot) => void): Promise<() => void> {
+    return this.observe(id, await this.requireEntryForRef(ref, id), listener);
+  }
+  private observe(id: string, entry: IndexEntry, listener: (snapshot: RemoteSessionSnapshot) => void): () => void {
     const provider = this.provider;
     if (!provider) throw new Error('Session sync is not connected.');
     let observation = this.observations.get(id);
@@ -273,33 +404,47 @@ export class RemoteSessionMirror {
       current.dispose(); this.observations.delete(id); provider.disconnect(id);
     };
   }
-  queue(id: string, workspace: string, prompt: string, attachments: ChatAttachment[] = [], options?: import("@nimbalyst/runtime/sync/types").RemoteTurnOptions): Promise<{promptId: string}> {
+  queue(id: string, workspace: string, prompt: string, attachments: ChatAttachment[] = [], options?: RemoteTurnOptions): Promise<{promptId: string}> {
+    const encryptAttachments = this.deps.encryptAttachments;
+    return this.serializeQueue(id, () => this.queueNow(id, () => this.requireEntry(id, workspace), prompt, attachments, options, {
+      prepare: async text => this.deps.preparePrompt ? this.deps.preparePrompt(text, workspace) : text,
+      encrypt: encryptAttachments && ((files, key) => encryptAttachments(files, workspace, key)),
+    }));
+  }
+  queueInProject(ref: RemoteProjectRef, id: string, prompt: string, attachments: ChatAttachment[] = [], options?: RemoteTurnOptions): Promise<{promptId: string}> {
+    const encryptProjectAttachments = this.deps.encryptProjectAttachments;
+    return this.serializeQueue(id, () => this.queueNow(id, () => this.requireEntryForRef(ref, id), prompt, attachments, options, {
+      prepare: async text => text,
+      encrypt: encryptProjectAttachments && ((files, key) => encryptProjectAttachments(files, ref, key)),
+    }));
+  }
+  private serializeQueue(id: string, send: () => Promise<{promptId: string}>): Promise<{promptId: string}> {
     const provider = this.provider;
     const previous = this.queueWrites.get(id) ?? Promise.resolve();
     const next = previous.catch(() => {}).then(() => {
       if (provider !== this.provider) throw new Error('Session sync changed. Keep the draft and retry.');
-      return this.queueNow(id, workspace, prompt, attachments, options);
+      return send();
     }).finally(() => {
       if (this.queueWrites.get(id) === next) this.queueWrites.delete(id);
     });
     this.queueWrites.set(id, next);
     return next;
   }
-  private async queueNow(id: string, workspace: string, prompt: string, attachments: ChatAttachment[] = [], options?: import("@nimbalyst/runtime/sync/types").RemoteTurnOptions): Promise<{ promptId: string }> {
+  private async queueNow(id: string, resolveEntry: () => Promise<IndexEntry>, prompt: string, attachments: ChatAttachment[], options: RemoteTurnOptions | undefined, staging: PromptStaging): Promise<{ promptId: string }> {
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 100000) throw new Error('Enter a prompt of at most 100,000 characters.');
-    const entry = await this.requireEntry(id, workspace);
+    const entry = await resolveEntry();
     const provider = this.provider;
     if (!provider || !this.hostOnline(entry)) throw new Error('The sandbox is offline. Your prompt has not been sent.');
     const readOnlyReason = this.readOnlyReason(entry);
     if (readOnlyReason) throw new Error(readOnlyReason);
-    if (attachments.length && (!this.encryptionKey || !this.deps.encryptAttachments)) throw new Error("Attachment encryption is not ready. Keep the draft and retry.");
+    if (attachments.length && (!this.encryptionKey || !staging.encrypt)) throw new Error("Attachment encryption is not ready. Keep the draft and retry.");
     // Empty session rooms can expire while a draft is open. Queue delivery uses
     // the index connection; reattach the existing observer before starting work.
     // With every room socket busy the observer stays detached, but the prompt can still go out.
     if (this.observations.has(id) && !provider.getStatus(id).connected) await provider.connect(id).catch(error => { if (!isSessionConnectionRefused(error)) throw error; });
     if (provider !== this.provider) throw new Error('Session sync changed. Keep the draft and retry.');
-    const preparedPrompt = this.deps.preparePrompt ? await this.deps.preparePrompt(prompt, workspace) : prompt;
-    const encrypted = attachments.length ? await this.deps.encryptAttachments!(attachments, workspace, this.encryptionKey!) : [];
+    const preparedPrompt = await staging.prepare(prompt);
+    const encrypted = attachments.length ? await staging.encrypt!(attachments, this.encryptionKey!) : [];
     if (provider !== this.provider) throw new Error("Session sync changed. Keep the draft and retry.");
     const promptId = `remote-${randomUUID()}`;
     const cached = provider.getCachedIndexEntry?.(id);
@@ -379,10 +524,222 @@ export class RemoteSessionMirror {
   }
 
   async cancel(id: string, workspace: string): Promise<void> {
-    const entry = await this.requireEntry(id, workspace);
+    await this.cancelEntry(id, await this.requireEntry(id, workspace));
+  }
+  async cancelInProject(ref: RemoteProjectRef, id: string): Promise<void> {
+    await this.cancelEntry(id, await this.requireEntryForRef(ref, id));
+  }
+  private async cancelEntry(id: string, entry: IndexEntry): Promise<void> {
     if (!this.provider?.sendSessionControlMessage || !this.hostOnline(entry)) throw new Error('The sandbox is offline.');
     const readOnlyReason = this.readOnlyReason(entry);
     if (readOnlyReason) throw new Error(readOnlyReason);
     await this.provider.sendSessionControlMessage({ sessionId: id, type: 'cancel', targetDeviceId: entry.hostDeviceId, timestamp: Date.now(), sentBy: 'desktop' });
+  }
+
+  async respondToPrompt(ref: RemoteProjectRef, id: string, payload: { promptType: string; promptId: string; response: unknown }): Promise<void> {
+    if (!payload || !isString(payload.promptType) || !payload.promptType || !isString(payload.promptId) || !payload.promptId) {
+      throw new Error('A prompt response needs a prompt type and a prompt ID.');
+    }
+    const entry = await this.requireEntryForRef(ref, id);
+    const provider = this.provider;
+    if (!provider?.sendSessionControlMessage || !this.hostOnline(entry)) throw new Error('The remote machine is offline. Your answer has not been sent.');
+    const readOnlyReason = this.readOnlyReason(entry);
+    if (readOnlyReason) throw new Error(readOnlyReason);
+    await provider.sendSessionControlMessage({
+      sessionId: id, type: 'prompt_response', targetDeviceId: entry.hostDeviceId,
+      sentByDeviceId: provider.getLocalDeviceInfo?.()?.deviceId, sentBy: 'desktop', timestamp: Date.now(),
+      payload: { promptType: payload.promptType, promptId: payload.promptId, response: payload.response },
+    });
+  }
+
+  private isProjectHost(device: DeviceInfo, localDeviceId: string | undefined): boolean {
+    return device.deviceId !== localDeviceId && device.isOnline !== false && (device.type === 'desktop' || device.type === 'headless');
+  }
+  async hostsForProjects(): Promise<DeviceInfo[]> {
+    const provider = this.provider;
+    if (!provider) return [];
+    const localDeviceId = provider.getLocalDeviceInfo?.()?.deviceId;
+    return (provider.getConnectedDevices?.() ?? []).filter(device => this.isProjectHost(device, localDeviceId));
+  }
+  private projectHostOnline(host: string): boolean {
+    const provider = this.provider;
+    const localDeviceId = provider?.getLocalDeviceInfo?.()?.deviceId;
+    return !!host && (provider?.getConnectedDevices?.() ?? []).some(device => device.deviceId === host && this.isProjectHost(device, localDeviceId));
+  }
+
+  private controlChannel(provider: SyncProvider): EncryptedControlChannel {
+    if (this.control?.provider !== provider) {
+      this.control = { provider, channel: createEncryptedControlChannel(provider, getControlChannelKey) };
+    }
+    return this.control.channel;
+  }
+  private async carrierSessionId(host: string, requestId: string): Promise<string> {
+    if ((this.deps.catalogCarrier ?? CATALOG_CARRIER_SESSION_ID) === 'per-request') return requestId;
+    await this.refresh().catch(() => undefined);
+    const owned = [...this.entries.values()].filter(entry => entry.hostDeviceId === host).sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    if (!owned) throw new Error('The remote machine has no synced session to carry this request.');
+    return owned.sessionId;
+  }
+  private async catalogRequest(host: string, type: string, responseType: string, fields: Record<string, unknown>): Promise<{ requestId: string; payload: Record<string, unknown> }> {
+    const provider = this.provider;
+    if (!provider || !this.projectHostOnline(host)) throw new Error('The selected machine is offline.');
+    if (!provider.sendSessionControlMessage || !provider.onSessionControlMessage) throw new Error('Session sync is not connected.');
+    const requestId = randomUUID();
+    const sessionId = await this.carrierSessionId(host, requestId);
+    if (provider !== this.provider) throw new Error(SYNC_CHANGED_ERROR);
+    const channel = this.controlChannel(provider);
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let off = (): void => {};
+      const settle = (finish: () => void): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer); off();
+        this.pendingCatalogCalls.delete(cancel);
+        finish();
+      };
+      const cancel = (error: Error): void => settle(() => reject(error));
+      this.pendingCatalogCalls.add(cancel);
+      off = channel.onMessage(message => {
+        if (message.type !== responseType || message.sentByDeviceId !== host || message.payload?.requestId !== requestId) return;
+        settle(() => {
+          if (provider !== this.provider) return reject(new Error(SYNC_CHANGED_ERROR));
+          resolve({ requestId, payload: message.payload ?? {} });
+        });
+      });
+      timer = setTimeout(() => {
+        this.warnTimedOut({ type, hostDeviceId: host, requestId });
+        cancel(new Error(NO_ANSWER_ERROR));
+      }, CATALOG_TIMEOUT_MS);
+      channel.send({
+        sessionId, type, targetDeviceId: host, sentByDeviceId: provider.getLocalDeviceInfo?.()?.deviceId,
+        sentBy: 'desktop', timestamp: Date.now(), payload: { requestId, ...fields },
+      }).catch(error => cancel(error));
+    });
+  }
+  async hostProjects(host: string): Promise<HostProject[]> {
+    const { payload } = await this.catalogRequest(host, 'host-projects-request', 'host-projects-response', {});
+    if (isString(payload.error) && payload.error) throw new Error(payload.error);
+    const projects = Array.isArray(payload.projects) ? payload.projects : [];
+    return projects.map(parseHostProject).filter((project): project is HostProject => !!project);
+  }
+  async hostDirectory(host: string, path: string | null, includeHidden = false): Promise<HostDirectoryResult> {
+    if (path !== null && (!isString(path) || !path)) throw new Error('Choose a folder or request the roots.');
+    const { requestId, payload } = await this.catalogRequest(host, 'host-directory-request', 'host-directory-response', { path, includeHidden: includeHidden === true });
+    return parseDirectoryResult(payload, requestId);
+  }
+
+  async createInProject(ref: RemoteProjectRef, options: { prompt?: string; provider?: string; model?: string } = {}): Promise<string> {
+    assertRef(ref);
+    const provider = this.provider;
+    const host = ref.hostDeviceId;
+    if (!provider || !this.projectHostOnline(host) || !provider.sendCreateSessionRequest || !provider.onCreateSessionResponse) throw new Error('The selected machine is offline.');
+    const channel = this.controlChannel(provider);
+    const requestId = randomUUID();
+    return new Promise<string>((resolve, reject) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let offResponse = (): void => {};
+      let offTrust = (): void => {};
+      const settle = (finish: () => void): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer); offResponse(); offTrust();
+        this.pendingCreates.delete(requestId);
+        this.trustRequests.delete(requestId);
+        finish();
+      };
+      const arm = (ms: number): void => {
+        if (settled) return;
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          this.warnTimedOut({ type: 'create-session-request', hostDeviceId: host, requestId }, { trustRequestReceived: pending.trustRequestReceived });
+          cancel(new Error(NO_ANSWER_ERROR));
+        }, ms);
+      };
+      const cancel = (error: Error): void => settle(() => reject(error));
+      const pending: PendingCreate = { hostDeviceId: host, trustRequestReceived: false, arm, cancel };
+      this.pendingCreates.set(requestId, pending);
+      offResponse = provider.onCreateSessionResponse!(response => {
+        if (response.requestId !== requestId) return;
+        settle(() => {
+          if (provider !== this.provider) return reject(new Error(SYNC_CHANGED_ERROR));
+          if (response.success && response.sessionId) { this.refreshedAt = 0; resolve(response.sessionId); }
+          else reject(new Error(response.error || 'The remote session could not be created.'));
+        });
+      });
+      offTrust = channel.onMessage(message => this.receiveTrustRequest(message, requestId, host));
+      arm(CREATE_TIMEOUT_MS);
+      provider.sendCreateSessionRequest!({
+        requestId, projectId: ref.projectId, targetDeviceId: host, provider: options.provider,
+        model: options.model, initialPrompt: options.prompt, timestamp: Date.now(),
+      }).catch(error => cancel(error));
+    });
+  }
+
+  private receiveTrustRequest(message: SessionControlMessage, requestId: string, host: string): void {
+    if (message.type !== 'workspace-trust-request' || message.sentByDeviceId !== host) return;
+    const payload = message.payload ?? {};
+    if (payload.requestId !== requestId || !isString(payload.workspacePath) || !isString(payload.workspaceName)) return;
+    const pending = this.pendingCreates.get(requestId);
+    if (!pending || this.trustRequests.has(requestId)) return;
+    const request: RemoteTrustRequest = { requestId, hostDeviceId: host, workspacePath: payload.workspacePath, workspaceName: payload.workspaceName };
+    this.trustRequests.set(requestId, request);
+    pending.trustRequestReceived = true;
+    pending.arm(TRUST_CREATE_TIMEOUT_MS);
+    void this.acknowledgeTrustRequest(request);
+    for (const listener of [...this.trustListeners]) {
+      try { listener(request); } catch (error) { logger.main.error('[RemoteSessionMirror] A trust request listener failed:', error); }
+    }
+  }
+  private warnTimedOut(request: { type: string; hostDeviceId: string; requestId: string }, extra: { trustRequestReceived?: boolean } = {}): void {
+    logger.main.warn('[RemoteSessionMirror] Remote request timed out without an answer', {
+      ...request,
+      carrier: this.deps.catalogCarrier ?? CATALOG_CARRIER_SESSION_ID,
+      ...extra,
+    });
+  }
+  private async acknowledgeTrustRequest(request: RemoteTrustRequest): Promise<void> {
+    const provider = this.provider;
+    if (!provider) return;
+    try {
+      const sessionId = await this.carrierSessionId(request.hostDeviceId, request.requestId);
+      await this.controlChannel(provider).send({
+        sessionId, type: 'workspace-trust-ack', targetDeviceId: request.hostDeviceId,
+        sentByDeviceId: provider.getLocalDeviceInfo?.()?.deviceId, sentBy: 'desktop', timestamp: Date.now(),
+        payload: { requestId: request.requestId },
+      });
+    } catch (error) {
+      logger.main.warn('[RemoteSessionMirror] Failed to send the workspace trust acknowledgement:', {
+        requestId: request.requestId,
+        hostDeviceId: request.hostDeviceId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  onTrustRequest(listener: (request: RemoteTrustRequest) => void): () => void {
+    this.trustListeners.add(listener);
+    return () => { this.trustListeners.delete(listener); };
+  }
+  async answerTrust(requestId: string, decision: 'trust' | 'decline'): Promise<void> {
+    const request = this.trustRequests.get(requestId);
+    if (!request) throw new Error(TRUST_NOT_PENDING_ERROR);
+    if (decision !== 'trust' && decision !== 'decline') throw new Error('Answer the trust request with trust or decline.');
+    const provider = this.provider;
+    if (!provider) throw new Error('Session sync is not connected.');
+    this.trustRequests.delete(requestId);
+    try {
+      const sessionId = await this.carrierSessionId(request.hostDeviceId, requestId);
+      await this.controlChannel(provider).send({
+        sessionId, type: 'workspace-trust-response', targetDeviceId: request.hostDeviceId,
+        sentByDeviceId: provider.getLocalDeviceInfo?.()?.deviceId, sentBy: 'desktop', timestamp: Date.now(),
+        payload: { requestId, decision },
+      });
+    } catch (error) {
+      if (this.pendingCreates.has(requestId) && provider === this.provider) this.trustRequests.set(requestId, request);
+      throw error;
+    }
+    this.pendingCreates.get(requestId)?.arm(CREATE_TIMEOUT_MS);
   }
 }

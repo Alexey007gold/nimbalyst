@@ -28,6 +28,15 @@ import { isInteractivePromptClosed } from './questionTerminalResultLookup';
 import { handleGitCommitResponse } from './MobileGitCommitResponse';
 import { buildToolPermissionResponseRecord } from './claudeCliToolPermission';
 import { findWindowByWorkspace } from '../../window/WindowManager';
+import type {
+  HostCatalogMessageType,
+  HostDirectoryRequestPayload,
+  HostDirectoryResult,
+  HostProjectsResult,
+} from '@nimbalyst/collab-protocol';
+import { createHostCatalogDeps, listHostDirectory, listHostProjects } from './hostCatalog';
+import { createEncryptedControlChannel, type EncryptedControlChannel } from './encryptedControlChannel';
+import { getControlChannelKey } from '../sync/controlChannelKey';
 
 const log = logger.ai;
 
@@ -40,7 +49,18 @@ export type ControlMessageType =
   | 'question_response'  // Legacy - kept for backwards compatibility
   | 'prompt_response'    // New unified prompt response type
   | 'prompt'
-  | 'archive';
+  | 'archive'
+  | Extract<HostCatalogMessageType, 'host-projects-request' | 'host-directory-request'>;
+
+const PASS_THROUGH_CONTROL_MESSAGE_TYPES: ReadonlySet<string> = new Set([
+  'host-projects-response',
+  'host-directory-response',
+  'workspace-trust-request',
+  'workspace-trust-response',
+  'workspace-trust-ack',
+]);
+
+const INVALID_REQUEST_ERROR = 'Invalid request';
 
 // ============================================================
 // Payload Types
@@ -118,6 +138,92 @@ export interface MobileSessionControlCallbacks {
    * mobile cancels isn't left permanently wedged.
    */
   rollbackExecutingPrompts(sessionId: string): Promise<number>;
+
+  hostCatalog?: HostCatalogHandlers;
+}
+
+export interface HostCatalogHandlers {
+  listProjects(requestId: string): HostProjectsResult | Promise<HostProjectsResult>;
+  listDirectory(request: HostDirectoryRequestPayload): Promise<HostDirectoryResult>;
+}
+
+function createDefaultHostCatalog(): HostCatalogHandlers {
+  const deps = createHostCatalogDeps();
+  return {
+    listProjects: (requestId) => listHostProjects(requestId, deps),
+    listDirectory: (request) => listHostDirectory(request, deps),
+  };
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function emptyDirectoryResult(requestId: string, path: string | null, error: string): HostDirectoryResult {
+  return { requestId, path, parent: null, roots: [], entries: [], truncated: false, error };
+}
+
+function isValidDirectoryRequest(payload: Record<string, unknown>): boolean {
+  const { path, includeHidden } = payload;
+  const pathIsValid = typeof path === 'string' || path === null;
+  const includeHiddenIsValid = includeHidden === undefined || typeof includeHidden === 'boolean';
+  return pathIsValid && includeHiddenIsValid;
+}
+
+async function buildProjectsResponse(requestId: string, getCatalog: () => HostCatalogHandlers): Promise<HostProjectsResult> {
+  try {
+    return await getCatalog().listProjects(requestId);
+  } catch (error) {
+    return { requestId, projects: [], error: errorText(error) };
+  }
+}
+
+async function buildDirectoryResponse(
+  payload: Record<string, unknown>,
+  requestId: string,
+  getCatalog: () => HostCatalogHandlers,
+): Promise<HostDirectoryResult> {
+  if (!isValidDirectoryRequest(payload)) {
+    return emptyDirectoryResult(requestId, null, INVALID_REQUEST_ERROR);
+  }
+  const request: HostDirectoryRequestPayload = {
+    requestId,
+    path: payload.path as string | null,
+    ...(payload.includeHidden !== undefined ? { includeHidden: payload.includeHidden as boolean } : {}),
+  };
+  try {
+    return await getCatalog().listDirectory(request);
+  } catch (error) {
+    return emptyDirectoryResult(requestId, request.path, errorText(error));
+  }
+}
+
+async function answerHostCatalogRequest(
+  message: SessionControlMessage,
+  channel: EncryptedControlChannel,
+  getCatalog: () => HostCatalogHandlers,
+): Promise<void> {
+  const requesterDeviceId = message.sentByDeviceId;
+  const requestId = message.payload?.requestId;
+  if (typeof requesterDeviceId !== 'string' || typeof requestId !== 'string') {
+    return;
+  }
+  const isProjectsRequest = message.type === 'host-projects-request';
+  const result = isProjectsRequest
+    ? await buildProjectsResponse(requestId, getCatalog)
+    : await buildDirectoryResponse(message.payload ?? {}, requestId, getCatalog);
+  try {
+    await channel.send({
+      sessionId: message.sessionId,
+      type: isProjectsRequest ? 'host-projects-response' : 'host-directory-response',
+      targetDeviceId: requesterDeviceId,
+      sentBy: 'desktop',
+      timestamp: Date.now(),
+      payload: result as unknown as Record<string, unknown>,
+    });
+  } catch (error) {
+    log.error('Failed to send host catalog response:', error);
+  }
 }
 
 /**
@@ -134,7 +240,23 @@ export function initMobileSessionControlHandler(
     return () => {};
   }
 
-  const cleanup = syncProvider.onSessionControlMessage((message) => {
+  let defaultHostCatalog: HostCatalogHandlers | undefined;
+  const resolveHostCatalog = (): HostCatalogHandlers => {
+    if (callbacks.hostCatalog) {
+      return callbacks.hostCatalog;
+    }
+    defaultHostCatalog ??= createDefaultHostCatalog();
+    return defaultHostCatalog;
+  };
+
+  const channel = createEncryptedControlChannel(syncProvider, getControlChannelKey);
+  const cleanup = channel.onMessage((message) => {
+    if (message.type === 'host-projects-request' || message.type === 'host-directory-request') {
+      answerHostCatalogRequest(message, channel, resolveHostCatalog).catch((error) => {
+        log.error('Failed to answer host catalog request:', error);
+      });
+      return;
+    }
     handleControlMessage(message, findWindowByWorkspace, callbacks);
   });
 
@@ -200,7 +322,9 @@ function handleControlMessage(
     }
 
     default:
-      log.warn('Unknown control message type:', message.type);
+      if (!PASS_THROUGH_CONTROL_MESSAGE_TYPES.has(message.type)) {
+        log.warn('Unknown control message type:', message.type);
+      }
   }
 }
 

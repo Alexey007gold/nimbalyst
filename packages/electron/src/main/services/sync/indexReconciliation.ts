@@ -1,9 +1,10 @@
 import { isRetainedSession } from '@nimbalyst/collab-protocol';
-import type { PushChangeOutcome, SessionIndexData, SyncProvider } from '@nimbalyst/runtime/sync/types';
+import type { IndexPublishOutcome, PushChangeOutcome, SessionIndexData, SyncProvider } from '@nimbalyst/runtime/sync/types';
 import { selectSessionsForIndexSync } from './selectSessionsForIndexSync';
 import type { TranscriptBackfill } from './transcriptBackfill';
 
 type ServerIndex = Awaited<ReturnType<NonNullable<SyncProvider['fetchIndex']>>>;
+type TranscriptSyncedCallback = (sessionId: string, outcome: PushChangeOutcome) => void;
 type IndexSyncOptions = NonNullable<Parameters<NonNullable<SyncProvider['syncSessionsToIndex']>>[1]>;
 
 export interface IndexReconcileInput<T extends SessionIndexData> {
@@ -17,11 +18,22 @@ export interface IndexReconcileInput<T extends SessionIndexData> {
   /** Server rows to republish index-only even when nothing else differs (startup's stale isExecuting clear). */
   forceIndexOnlySessionIds?: ReadonlySet<string>;
   /** Durable record of withheld transcripts still owed; see transcriptBackfill.ts. */
-  backfill: Pick<TranscriptBackfill, 'heldProjects' | 'pendingSessions' | 'recordReconcile' | 'settle' | 'isWithheld'>;
+  backfill: Pick<TranscriptBackfill, 'heldProjects' | 'pendingSessions' | 'recordReconcile' | 'settle' | 'isWithheld' | 'markUploading' | 'releaseUpload' | 'isUploading'>;
   warn?: (message: string, error: unknown) => void;
   now?: number;
   /** Mobile joins repair absent rows without replaying local metadata over existing server rows. */
   onlyMissing?: boolean;
+  forceAll?: boolean;
+  unreadableRowKeys?: readonly string[];
+  onProgress?: (processed: number, total: number) => void;
+}
+
+export const FORCE_ALL_BATCH_SIZE = 25;
+const SESSION_ROW_KEY_PREFIX = 'session:';
+
+export function countUnreadableOwnSessions(localSessionIds: readonly string[], unreadableRowKeys: readonly string[]): number {
+  const unreadable = new Set(unreadableRowKeys);
+  return [...new Set(localSessionIds)].filter(id => unreadable.has(`session:${id}`)).length;
 }
 
 /**
@@ -39,12 +51,13 @@ export function selectIndexOnlyRepublish(
   isProjectEnabled: (workspaceId: string) => boolean,
   now: number,
   forceIds: ReadonlySet<string> = new Set(),
+  syncedDespiteProjectIds: ReadonlySet<string> = new Set(),
 ): { sessionIds: Set<string>; optedOutProjects: Set<string> } {
   const sessionIds = new Set<string>();
   const optedOutProjects = new Set<string>();
   for (const row of serverIndex.sessions) {
     const enabled = isProjectEnabled(row.projectId);
-    const needsFlag = !enabled && !row.transcriptSyncDisabled && isRetainedSession(row.updatedAt, now);
+    const needsFlag = !enabled && !syncedDespiteProjectIds.has(row.sessionId) && !row.transcriptSyncDisabled && isRetainedSession(row.updatedAt, now);
     if (!needsFlag && !forceIds.has(row.sessionId)) continue;
     sessionIds.add(row.sessionId);
     if (!enabled) optedOutProjects.add(row.projectId);
@@ -101,14 +114,14 @@ export async function reconcileSessionIndex<T extends SessionIndexData>(input: I
         getMessagesForSync: input.getMessagesForSync,
       });
     }
-    return { allLocalSessions: local, optedOutLocal: [] as T[],
+    return { allLocalSessions: local, optedOutLocal: [] as T[], localSessionIds: local.map(row => row.id),
       ...selected, sessionsNeedingMessageSync: messageIds, indexOnlySessions: [] as T[] };
   }
   const heldProjects = input.backfill.heldProjects();
   const owed = input.backfill.pendingSessions();
   const allLocalSessions = await input.loadLocalSessions(input.isProjectEnabled);
   const { sessionsNeedingIndexUpdate, sessionsNeedingMessageSync } =
-    selectSessionsForIndexSync(allLocalSessions, input.serverIndex, now, input.isMidTurn);
+    selectSessionsForIndexSync(allLocalSessions, input.serverIndex, now, input.isMidTurn, { forceAll: input.forceAll });
 
   // A transcript still owed is requested again on every pass until the
   // provider confirms delivery -- the server row may no longer say anything
@@ -116,7 +129,7 @@ export async function reconcileSessionIndex<T extends SessionIndexData>(input: I
   const selected = new Set(sessionsNeedingIndexUpdate.map(session => session.id));
   const requested = new Set(sessionsNeedingMessageSync);
   for (const session of allLocalSessions) {
-    if (!owed.has(session.id)) continue;
+    if (!owed.has(session.id) || input.backfill.isUploading(session.id)) continue;
     if (!selected.has(session.id)) sessionsNeedingIndexUpdate.push(session);
     if (!requested.has(session.id)) sessionsNeedingMessageSync.push(session.id);
   }
@@ -124,18 +137,21 @@ export async function reconcileSessionIndex<T extends SessionIndexData>(input: I
   // enabled project. Recorded durably before anything is published, with the
   // holds this pass covered released in the same write.
   const flagged = new Set(input.serverIndex.sessions.filter(row => row.transcriptSyncDisabled).map(row => row.sessionId));
-  const found = sessionsNeedingMessageSync.filter(id => flagged.has(id) && !owed.has(id));
+  const found = sessionsNeedingMessageSync.filter(id => !owed.has(id) && (input.forceAll || flagged.has(id)));
   const known = new Set([...allLocalSessions.map(session => session.id), ...input.serverIndex.sessions.map(row => row.sessionId)]);
   try {
     input.backfill.recordReconcile(found, heldProjects, id => known.has(id));
   } catch (error) {
+    if (input.forceAll) throw error;
     // Holds stay in force, so these sessions keep their flag and the next pass finds them again.
     warn('[SyncManager] Could not persist transcript backfill; retrying next reconcile', error);
   }
-  const fromStart = new Set([...owed, ...found]);
+  const fromStart = new Set([...owed, ...found].filter(id => !input.backfill.isUploading(id)));
   const byId = new Map(allLocalSessions.map(session => [session.id, session]));
-  const onTranscriptSynced = (sessionId: string, outcome: PushChangeOutcome) => {
-    if (!fromStart.has(sessionId) || (!outcome.published && outcome.retryable !== false)) return;
+  const onTranscriptSynced: TranscriptSyncedCallback = (sessionId, outcome) => {
+    if (!fromStart.has(sessionId)) return;
+    input.backfill.releaseUpload(sessionId);
+    if (!outcome.published && outcome.retryable !== false) return;
     let settled = false;
     try {
       settled = input.backfill.settle(sessionId);
@@ -149,27 +165,124 @@ export async function reconcileSessionIndex<T extends SessionIndexData>(input: I
     }
   };
 
-  const indexOnly = selectIndexOnlyRepublish(input.serverIndex, input.isProjectEnabled, now, input.forceIndexOnlySessionIds);
+  const indexOnly = selectIndexOnlyRepublish(input.serverIndex, input.isProjectEnabled, now, input.forceIndexOnlySessionIds,
+    loadedOutsideEnabledProjects(allLocalSessions, input.isProjectEnabled));
   const optedOutLocal = indexOnly.optedOutProjects.size > 0
     ? await input.loadLocalSessions(workspaceId => indexOnly.optedOutProjects.has(workspaceId))
     : [];
   const queued = new Set(sessionsNeedingIndexUpdate.map(session => session.id));
   const indexOnlySessions = [...allLocalSessions, ...optedOutLocal]
     .filter(session => indexOnly.sessionIds.has(session.id) && !queued.has(session.id));
+  const everyLocalSession = input.forceAll ? await input.loadLocalSessions(() => true) : allLocalSessions;
+  if (input.forceAll) {
+    const listed = new Set([...queued, ...indexOnlySessions.map(session => session.id)]);
+    indexOnlySessions.push(...selectUnreadableOutsideEnabled(input, everyLocalSession, listed, now));
+  }
 
-  if (sessionsNeedingIndexUpdate.length > 0) {
+  if (input.forceAll) {
+    await republishInBatches(input, sessionsNeedingIndexUpdate, sessionsNeedingMessageSync, fromStart, onTranscriptSynced);
+    await publishIndexOnlyOrThrow(input, indexOnlySessions);
+  } else if (sessionsNeedingIndexUpdate.length > 0) {
     // Background: the provider retains unsent rows for its reconnect drain,
     // and reports each transcript upload through onTranscriptSynced.
-    void input.syncSessionsToIndex(sessionsNeedingIndexUpdate, {
+    const uploads = startUploads(input, sessionsNeedingMessageSync, fromStart);
+    void Promise.resolve(input.syncSessionsToIndex(sessionsNeedingIndexUpdate, {
       syncMessages: sessionsNeedingMessageSync.length > 0,
       messageSyncRequests: buildMessageSyncRequests(sessionsNeedingIndexUpdate, sessionsNeedingMessageSync, input.serverIndex, fromStart),
       getMessagesForSync: input.getMessagesForSync,
       onTranscriptSynced,
+    })).then(outcome => {
+      if (outcome && !outcome.published) releaseUploads(input, uploads);
+    }, error => {
+      releaseUploads(input, uploads);
+      warn('[SyncManager] Session index publish failed', error);
     });
   }
-  if (indexOnlySessions.length > 0) {
+  if (!input.forceAll && indexOnlySessions.length > 0) {
     // Background, index rows only: these sessions' transcripts stay withheld.
     void input.syncSessionsToIndex(indexOnlySessions, { syncMessages: false });
   }
-  return { allLocalSessions, optedOutLocal, sessionsNeedingIndexUpdate, sessionsNeedingMessageSync, indexOnlySessions };
+  const localSessionIds = everyLocalSession.map(session => session.id);
+  return { allLocalSessions, optedOutLocal, localSessionIds, sessionsNeedingIndexUpdate, sessionsNeedingMessageSync, indexOnlySessions };
+}
+
+function selectUnreadableOutsideEnabled<T extends SessionIndexData>(
+  input: IndexReconcileInput<T>,
+  everyLocalSession: readonly T[],
+  listed: ReadonlySet<string>,
+  now: number,
+): T[] {
+  const unreadable = new Set((input.unreadableRowKeys ?? [])
+    .filter(key => key.startsWith(SESSION_ROW_KEY_PREFIX))
+    .map(key => key.slice(SESSION_ROW_KEY_PREFIX.length)));
+  const outside = loadedOutsideEnabledProjects(everyLocalSession, input.isProjectEnabled);
+  return everyLocalSession.filter(session => unreadable.has(session.id) && outside.has(session.id) && !listed.has(session.id)
+    && isRetainedSession(session.updatedAt, now) && !input.isMidTurn(session.id));
+}
+
+async function publishIndexOnlyOrThrow<T extends SessionIndexData>(input: IndexReconcileInput<T>, sessions: readonly T[]): Promise<void> {
+  if (sessions.length === 0) return;
+  const outcome = await input.syncSessionsToIndex([...sessions], { syncMessages: false });
+  if (outcome && !outcome.published && outcome.retryable !== false) {
+    throw new Error(`Force republish of index-only rows was not published: ${outcome.reason ?? 'unknown reason'}`);
+  }
+}
+
+function loadedOutsideEnabledProjects(sessions: readonly SessionIndexData[], isProjectEnabled: (workspaceId: string) => boolean): Set<string> {
+  const enabledByWorkspace = new Map<string, boolean>();
+  const ids = new Set<string>();
+  for (const session of sessions) {
+    if (!session.workspaceId) continue;
+    let enabled = enabledByWorkspace.get(session.workspaceId);
+    if (enabled === undefined) {
+      enabled = isProjectEnabled(session.workspaceId);
+      enabledByWorkspace.set(session.workspaceId, enabled);
+    }
+    if (!enabled) ids.add(session.id);
+  }
+  return ids;
+}
+
+async function republishInBatches<T extends SessionIndexData>(
+  input: IndexReconcileInput<T>,
+  sessions: readonly T[],
+  messageIds: readonly string[],
+  fromStart: ReadonlySet<string>,
+  onTranscriptSynced: TranscriptSyncedCallback,
+): Promise<void> {
+  const total = sessions.length;
+  input.onProgress?.(0, total);
+  for (let start = 0; start < total; start += FORCE_ALL_BATCH_SIZE) {
+    const batch = sessions.slice(start, start + FORCE_ALL_BATCH_SIZE);
+    const batchIds = new Set(batch.map(session => session.id));
+    const batchMessageIds = messageIds.filter(id => batchIds.has(id));
+    const uploads = startUploads(input, batchMessageIds, fromStart);
+    let outcome: IndexPublishOutcome | void;
+    try {
+      outcome = await input.syncSessionsToIndex(batch, {
+        syncMessages: batchMessageIds.length > 0,
+        messageSyncRequests: buildMessageSyncRequests(batch, batchMessageIds, input.serverIndex, fromStart),
+        getMessagesForSync: input.getMessagesForSync,
+        onTranscriptSynced,
+      });
+    } catch (error) {
+      releaseUploads(input, uploads);
+      throw error;
+    }
+    if (outcome && !outcome.published) releaseUploads(input, uploads);
+    if (outcome && !outcome.published && outcome.retryable !== false) {
+      throw new Error(`Force republish batch was not published: ${outcome.reason ?? 'unknown reason'}`);
+    }
+    input.onProgress?.(start + batch.length, total);
+  }
+}
+
+function startUploads<T extends SessionIndexData>(input: IndexReconcileInput<T>, messageIds: readonly string[], fromStart: ReadonlySet<string>): string[] {
+  const uploads = messageIds.filter(id => fromStart.has(id));
+  input.backfill.markUploading(uploads);
+  return uploads;
+}
+
+function releaseUploads<T extends SessionIndexData>(input: IndexReconcileInput<T>, uploads: readonly string[]): void {
+  for (const id of uploads) input.backfill.releaseUpload(id);
 }

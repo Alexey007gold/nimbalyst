@@ -1749,6 +1749,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     generateQRPayload: (serverUrl: string) =>
       ipcRenderer.invoke('credentials:generate-qr-payload', serverUrl),
     isSecure: () => ipcRenderer.invoke('credentials:is-secure'),
+    generateShareCode: () => ipcRenderer.invoke('credentials:generate-share-code'),
+    joinWithCode: (code: string) => ipcRenderer.invoke('credentials:join-with-code', code),
   },
 
   // Network utilities

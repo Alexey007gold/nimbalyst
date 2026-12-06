@@ -43,6 +43,7 @@ export function createTranscriptBackfill(
   resolve: (workspaceId: string) => string = resolveProjectPath,
 ) {
   let state: TranscriptBackfillState | undefined;
+  const uploading = new Set<string>();
   const current = () => (state ??= normalize(storage.read()));
   const commit = (next: TranscriptBackfillState) => { storage.write(next); state = next; };
 
@@ -79,10 +80,20 @@ export function createTranscriptBackfill(
     },
     /** The provider reported the upload delivered, or that it can never be delivered. */
     settle(sessionId: string): boolean {
+      uploading.delete(sessionId);
       const held = current();
       if (!held.sessions.includes(sessionId)) return false;
       commit({ ...held, sessions: held.sessions.filter(id => id !== sessionId) });
       return true;
+    },
+    markUploading(sessionIds: readonly string[]): void {
+      for (const id of sessionIds) uploading.add(id);
+    },
+    releaseUpload(sessionId: string): void {
+      uploading.delete(sessionId);
+    },
+    isUploading(sessionId: string): boolean {
+      return uploading.has(sessionId);
     },
   };
 }

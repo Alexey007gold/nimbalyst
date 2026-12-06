@@ -30,6 +30,9 @@ import { createMobileJoinDetector } from './sync/mobileJoinDetector';
 import { createEnabledProjectFilter, createLiveSessionSyncFilter, createTranscriptSyncDisabledPredicate, isSessionMidTurn } from './sync/projectSyncFilter';
 import { transcriptBackfill } from './sync/transcriptBackfill';
 import { reconcileSessionIndex } from './sync/indexReconciliation';
+import { createIncrementalSyncGate, type IncrementalSyncOptions, type SeedJoinRepublishResult } from './sync/incrementalSyncGate';
+import { loadStampedSessionsForSync, withHostStampOnCreate } from './sync/hostStamp';
+import { hydrateRemoteCreatedFromStore, isRemoteCreated } from './ai/remoteCreatedSessions';
 import { setSleepPreventionMode, setSyncConnected, shutdownSleepPrevention, type PreventSleepMode } from './PowerSaveService';
 import { reconnectAllTrackerSyncs } from './TrackerSyncManager';
 import { BrowserWindow } from 'electron';
@@ -67,20 +70,7 @@ const state: SyncManagerState = {
   sessionKeepAliveInterval: null,
 };
 
-// Guard against overlapping incremental syncs (initial + triggered) and enforce minimum interval
-let incrementalSyncInFlight = false;
-let lastIncrementalSyncAt = 0;
-/** A forced pass (project selection changed) arrived while another was running; run it after. */
-let incrementalSyncRerun: 'all' | 'missing' | null = null;
-
-function finishIncrementalSync(): void {
-  incrementalSyncInFlight = false;
-  if (!incrementalSyncRerun) return;
-  const onlyMissing = incrementalSyncRerun === 'missing';
-  incrementalSyncRerun = null;
-  void triggerIncrementalSync({ force: true, onlyMissing });
-}
-const MIN_INCREMENTAL_SYNC_INTERVAL = 5000; // 5 seconds minimum between syncs
+const syncGate = createIncrementalSyncGate({ triggerIncrementalSync: options => triggerIncrementalSync(options), getProvider: () => state.provider });
 
 
 // Event emitter for sync status changes
@@ -443,6 +433,7 @@ export async function initializeSync(baseStore: SessionStore): Promise<SessionSt
 
     logger.main.info(`[SyncManager] Using personalOrgId=${personalOrgId} personalUserId=${personalUserId} for sync room IDs`);
 
+    await hydrateRemoteCreatedFromStore();
     const provider = createCollabV3Sync({
       serverUrl,
       orgId: personalOrgId,
@@ -511,7 +502,7 @@ export async function initializeSync(baseStore: SessionStore): Promise<SessionSt
       // Use callback for dynamic presence updates (called every 30s)
       getDeviceInfo: () => getDeviceInfo(personalUserId),
       // Opted-out projects stay listed on the phone, marked as not syncing their transcript (NIM-7545).
-      isTranscriptSyncDisabled: createTranscriptSyncDisabledPredicate(),
+      isTranscriptSyncDisabled: createTranscriptSyncDisabledPredicate({ isRemoteCreated }),
       // A delete made while sync was down is saved here and sent after the next start (GitHub #1901).
       // Scoped to this server and account: another account must not send or clear these.
       pendingSessionDeletes: createPendingSessionDeletesStorage({ serverUrl, orgId: personalOrgId, personalMemberId: personalUserId }),
@@ -520,7 +511,7 @@ export async function initializeSync(baseStore: SessionStore): Promise<SessionSt
 
     const messageSyncHandler = createMessageSyncHandler(provider, {
       outbox: {},
-      shouldSync: createLiveSessionSyncFilter(async (sessionId) => (await baseStore.get(sessionId))?.workspacePath),
+      shouldSync: createLiveSessionSyncFilter(async (sessionId) => (await baseStore.get(sessionId))?.workspacePath, { isRemoteCreated }),
     });
 
     // Keep the Stytch session token alive while sync is active.
@@ -560,9 +551,9 @@ export async function initializeSync(baseStore: SessionStore): Promise<SessionSt
     }) ?? null;
 
     // Wrap store with sync capabilities
-    const syncedStore = createSyncedSessionStore(baseStore, provider, {
+    const syncedStore = withHostStampOnCreate(createSyncedSessionStore(baseStore, provider, {
       autoConnect: true,
-    });
+    }), () => provider.getLocalDeviceInfo?.()?.deviceId);
     // Config discovery owns its retry/logging and must not delay session startup.
     void projectConfigSync.refresh();
 
@@ -571,8 +562,8 @@ export async function initializeSync(baseStore: SessionStore): Promise<SessionSt
     setTimeout(async () => {
       const syncStart = performance.now();
       // logger.main.info('[SyncManager] Starting initial incremental sync...');
-      // Prevent triggered syncs from overlapping with the initial sync
-      incrementalSyncInFlight = true;
+      const startupPass = syncGate.beginStartupPass(() => state.provider === provider);
+      if (!startupPass) return;
       try {
         if (!provider.syncSessionsToIndex || !provider.fetchIndex) {
           logger.main.warn('[SyncManager] Provider missing required sync methods');
@@ -619,17 +610,15 @@ export async function initializeSync(baseStore: SessionStore): Promise<SessionSt
           logger.main.info(`[SyncManager] Clearing stale isExecuting for ${staleExecutingIds.size} sessions`);
           provider.clearAllExecutingState?.();
         }
+        if (startupPass.seedJoinPending) return;
 
-        const { getAllSessionsForSync, getSessionMessagesForSyncBatch } = await import('./PGLiteSessionStore');
+        const { getSessionMessagesForSyncBatch } = await import('./PGLiteSessionStore');
         const result = await reconcileSessionIndex({
           syncSessionsToIndex: provider.syncSessionsToIndex.bind(provider),
           serverIndex,
           // No messages yet, and only the requested projects -- the filter is
           // applied in SQL rather than over every row in the database.
-          loadLocalSessions: isProjectEnabled => timeStartupPhase(
-            'SyncManager.getAllSessionsForSync',
-            () => getAllSessionsForSync(false, { isProjectEnabled }),
-          ),
+          loadLocalSessions: isProjectEnabled => timeStartupPhase('SyncManager.getAllSessionsForSync', () => loadStampedSessionsForSync(isProjectEnabled)),
           getMessagesForSync: getSessionMessagesForSyncBatch,
           isProjectEnabled: createEnabledProjectFilter(),
           isMidTurn: isSessionMidTurn,
@@ -651,8 +640,7 @@ export async function initializeSync(baseStore: SessionStore): Promise<SessionSt
       } catch (error) {
         logger.main.warn('[SyncManager] Failed to sync sessions:', error);
       } finally {
-        lastIncrementalSyncAt = Date.now();
-        finishIncrementalSync();
+        startupPass.finish();
       }
     }, 2000); // Wait for index connection
 
@@ -873,36 +861,19 @@ export async function reinitializeSync(baseStore: SessionStore): Promise<Session
  * more rather than being dropped: the running pass may have read the old
  * selection.
  */
-export async function triggerIncrementalSync(options: { force?: boolean; onlyMissing?: boolean } = {}): Promise<void> {
+export async function triggerIncrementalSync(options: IncrementalSyncOptions = {}): Promise<SeedJoinRepublishResult | null> {
   const provider = state.provider;
   if (!provider) {
     logger.main.warn('[SyncManager] Cannot trigger sync - provider not initialized');
-    return;
+    return null;
   }
 
   if (!provider.syncSessionsToIndex || !provider.fetchIndex) {
     logger.main.warn('[SyncManager] Provider missing required sync methods');
-    return;
+    return null;
   }
 
-  // Skip if a sync is already in flight
-  if (incrementalSyncInFlight) {
-    if (options.force) {
-      incrementalSyncRerun = !options.onlyMissing || incrementalSyncRerun === 'all' ? 'all' : 'missing';
-    }
-    logger.main.debug('[SyncManager] Incremental sync already in flight, skipping');
-    return;
-  }
-
-  // Enforce minimum interval between syncs
-  const now = Date.now();
-  if (!options.force && now - lastIncrementalSyncAt < MIN_INCREMENTAL_SYNC_INTERVAL) {
-    logger.main.debug('[SyncManager] Incremental sync too soon after last sync, skipping');
-    return;
-  }
-
-  incrementalSyncInFlight = true;
-  lastIncrementalSyncAt = now;
+  if (!syncGate.admit(options)) return null;
 
   const syncStart = performance.now();
   // logger.main.info('[SyncManager] Starting triggered incremental sync...');
@@ -925,25 +896,28 @@ export async function triggerIncrementalSync(options: { force?: boolean; onlyMis
           logger.main.debug('[SyncManager] Background reconnect attempt failed:', err);
         });
       }
-      return;
+      return null;
     }
 
     // See the startup path: absence only means "republish" over proven coverage.
     if (state.provider !== provider || serverIndex.complete === false) {
       logger.main.warn('[SyncManager] Server index coverage is incomplete; skipping incremental sync this cycle');
-      return;
+      return null;
     }
-    const { getAllSessionsForSync, getSessionMessagesForSyncBatch } = await import('./PGLiteSessionStore');
+    const { getSessionMessagesForSyncBatch } = await import('./PGLiteSessionStore');
     const result = await reconcileSessionIndex({
       syncSessionsToIndex: provider.syncSessionsToIndex.bind(provider),
       serverIndex,
-      loadLocalSessions: isProjectEnabled => getAllSessionsForSync(false, { isProjectEnabled }),
+      loadLocalSessions: loadStampedSessionsForSync,
       getMessagesForSync: getSessionMessagesForSyncBatch,
       isProjectEnabled: createEnabledProjectFilter(),
       isMidTurn: isSessionMidTurn,
       backfill: transcriptBackfill,
       warn: (message, error) => logger.main.warn(message, error),
       onlyMissing: options.onlyMissing,
+      forceAll: options.forceAll,
+      unreadableRowKeys: provider.getUnreadableRowKeys?.(),
+      onProgress: options.onProgress,
     });
     if (result.indexOnlySessions.length > 0 || result.sessionsNeedingMessageSync.length > 0) {
       logger.main.info(`[SyncManager] triggered sync: ${result.sessionsNeedingIndexUpdate.length} need index update, ${result.sessionsNeedingMessageSync.length} need message sync, ${result.indexOnlySessions.length} index-only`);
@@ -951,12 +925,16 @@ export async function triggerIncrementalSync(options: { force?: boolean; onlyMis
 
     // const totalSyncTime = performance.now() - syncStart;
     // logger.main.info(`[SyncManager] Triggered sync completed in ${totalSyncTime.toFixed(1)}ms`);
+    return { localSessionIds: result.localSessionIds };
   } catch (error) {
     logger.main.error('[SyncManager] Triggered sync failed:', error);
+    return null;
   } finally {
-    finishIncrementalSync();
+    syncGate.finish();
   }
 }
+
+export const startSeedJoinMigration = syncGate.startSeedJoinMigration;
 
 // ============================================================================
 // Settings Sync (Desktop -> Mobile)

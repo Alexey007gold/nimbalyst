@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => {
   const provider = {
@@ -108,7 +108,23 @@ vi.mock('../../WorktreeStore', () => ({
   createWorktreeStore: mocks.createWorktreeStore,
 }));
 
-import { resolveExactVoicePromptResponse, resolveGitCommitWorkspacePath, resolveVoicePromptResponse } from '../MobileSessionControlHandler';
+vi.mock('../hostCatalog', () => ({
+  createHostCatalogDeps: vi.fn(() => ({})),
+  listHostProjects: vi.fn(),
+  listHostDirectory: vi.fn(),
+}));
+
+import type { SessionControlMessage, SyncProvider } from '@nimbalyst/runtime/sync';
+import { logger } from '../../../utils/logger';
+import { openControlPayload, sealControlPayload } from '../encryptedControlChannel';
+import { setControlChannelKey } from '../../sync/controlChannelKey';
+import {
+  initMobileSessionControlHandler,
+  resolveExactVoicePromptResponse,
+  resolveGitCommitWorkspacePath,
+  resolveVoicePromptResponse,
+  type MobileSessionControlCallbacks,
+} from '../MobileSessionControlHandler';
 
 describe('MobileSessionControlHandler', () => {
   it('does not claim acceptance when neither persistence nor a provider or waiter accepts it', async () => {
@@ -462,6 +478,173 @@ describe('MobileSessionControlHandler', () => {
       answers: {},
       cancelled: true,
       respondedBy: 'mobile',
+    });
+  });
+
+  describe('host catalog control messages', () => {
+    const catalog = {
+      listProjects: vi.fn(),
+      listDirectory: vi.fn(),
+    };
+    let key: CryptoKey;
+
+    function startHandler() {
+      let listener: ((message: SessionControlMessage) => void) | undefined;
+      const sendSessionControlMessage = vi.fn(async (_message: SessionControlMessage) => undefined);
+      const syncProvider = {
+        onSessionControlMessage: (callback: (message: SessionControlMessage) => void) => {
+          listener = callback;
+          return () => {};
+        },
+        sendSessionControlMessage,
+      } as unknown as SyncProvider;
+      const callbacks = {
+        triggerQueuedPromptProcessing: vi.fn(),
+        rollbackExecutingPrompts: vi.fn(),
+        hostCatalog: catalog,
+      } as unknown as MobileSessionControlCallbacks;
+      initMobileSessionControlHandler(syncProvider, () => null, callbacks);
+      const deliverRaw = (message: Partial<SessionControlMessage> & { type: string }) =>
+        listener!({ sessionId: 'catalog-session', timestamp: 1, sentBy: 'mobile', ...message });
+      return {
+        sendSessionControlMessage,
+        deliverRaw,
+        deliver: async (message: Partial<SessionControlMessage> & { type: string; payload: Record<string, unknown> }) =>
+          deliverRaw({ ...message, payload: await sealControlPayload(key, message.payload) }),
+        openedResponses: async () => Promise.all(sendSessionControlMessage.mock.calls.map(async ([sent]) => ({
+          ...sent,
+          payload: await openControlPayload(key, sent.payload),
+        }))),
+      };
+    }
+
+    beforeEach(async () => {
+      catalog.listProjects.mockReset();
+      catalog.listDirectory.mockReset();
+      key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']) as CryptoKey;
+      setControlChannelKey(key);
+    });
+
+    afterEach(() => {
+      setControlChannelKey(null);
+    });
+
+    it('host catalog request handler answers a sealed request with a sealed response that opens to the catalog result', async () => {
+      const projects = [{ path: '/work/app', name: 'app', isOpen: true, lastActivityAt: 5 }];
+      catalog.listProjects.mockImplementation((requestId: string) => ({ requestId, projects }));
+      const { deliver, sendSessionControlMessage, openedResponses } = startHandler();
+
+      await deliver({ type: 'host-projects-request', sentByDeviceId: 'phone-1', payload: { requestId: 'req-1' } });
+
+      await vi.waitFor(() => expect(sendSessionControlMessage).toHaveBeenCalledTimes(1));
+      const [sent] = sendSessionControlMessage.mock.calls[0];
+      expect(Object.keys(sent.payload!).sort()).toEqual(['requestId', 'sealed', 'v']);
+      expect(JSON.stringify(sent)).not.toContain('/work/app');
+      expect(await openedResponses()).toEqual([{
+        sessionId: 'catalog-session',
+        type: 'host-projects-response',
+        targetDeviceId: 'phone-1',
+        sentBy: 'desktop',
+        timestamp: expect.any(Number),
+        payload: { requestId: 'req-1', projects },
+      }]);
+    });
+
+    it('host-directory-request is answered with the directory result', async () => {
+      const result = { requestId: 'req-2', path: '/work', parent: '/', roots: ['/'], entries: [{ name: 'app', path: '/work/app' }], truncated: false };
+      catalog.listDirectory.mockResolvedValue(result);
+      const { deliver, sendSessionControlMessage, openedResponses } = startHandler();
+
+      await deliver({ type: 'host-directory-request', sentByDeviceId: 'phone-1', payload: { requestId: 'req-2', path: '/work', includeHidden: true } });
+
+      await vi.waitFor(() => expect(sendSessionControlMessage).toHaveBeenCalledTimes(1));
+      expect(catalog.listDirectory).toHaveBeenCalledWith({ requestId: 'req-2', path: '/work', includeHidden: true });
+      expect(JSON.stringify(sendSessionControlMessage.mock.calls)).not.toContain('/work');
+      expect(await openedResponses()).toEqual([{
+        sessionId: 'catalog-session',
+        type: 'host-directory-response',
+        targetDeviceId: 'phone-1',
+        sentBy: 'desktop',
+        timestamp: expect.any(Number),
+        payload: result,
+      }]);
+    });
+
+    it('a plaintext, foreign-key or keyless catalog request is never answered', async () => {
+      const foreignKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']) as CryptoKey;
+      const { deliver, deliverRaw, sendSessionControlMessage } = startHandler();
+
+      deliverRaw({ type: 'host-projects-request', sentByDeviceId: 'phone-1', payload: { requestId: 'plain' } });
+      deliverRaw({ type: 'host-directory-request', sentByDeviceId: 'phone-1', payload: await sealControlPayload(foreignKey, { requestId: 'foreign', path: '/x' }) });
+      const sealedWhileKeyed = await sealControlPayload(key, { requestId: 'keyless' });
+      setControlChannelKey(null);
+      deliverRaw({ type: 'host-projects-request', sentByDeviceId: 'phone-1', payload: sealedWhileKeyed });
+      setControlChannelKey(key);
+      await deliver({ type: 'host-projects-request', payload: { requestId: 'no-sender' } });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(sendSessionControlMessage).not.toHaveBeenCalled();
+      expect(catalog.listProjects).not.toHaveBeenCalled();
+      expect(catalog.listDirectory).not.toHaveBeenCalled();
+    });
+
+    it('a request without sentByDeviceId or requestId is ignored', async () => {
+      const { deliver, deliverRaw, sendSessionControlMessage } = startHandler();
+
+      await deliver({ type: 'host-projects-request', payload: { requestId: 'req-3' } });
+      deliverRaw({ type: 'host-projects-request', sentByDeviceId: 'phone-1', payload: {} });
+      deliverRaw({ type: 'host-directory-request', sentByDeviceId: 'phone-1', payload: { path: null } });
+      await deliver({ type: 'host-directory-request', payload: { requestId: 'req-4', path: null } });
+      deliverRaw({ type: 'host-directory-request', sentByDeviceId: 'phone-1' });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(sendSessionControlMessage).not.toHaveBeenCalled();
+      expect(catalog.listProjects).not.toHaveBeenCalled();
+      expect(catalog.listDirectory).not.toHaveBeenCalled();
+    });
+
+    it('a directory failure is answered with an error string instead of throwing', async () => {
+      catalog.listDirectory.mockRejectedValue(new Error('disk exploded'));
+      catalog.listProjects.mockImplementation(() => {
+        throw new Error('store broken');
+      });
+      const { deliver, sendSessionControlMessage, openedResponses } = startHandler();
+
+      await expect(deliver({ type: 'host-directory-request', sentByDeviceId: 'phone-1', payload: { requestId: 'req-5', path: '/x' } })).resolves.toBeUndefined();
+      await expect(deliver({ type: 'host-projects-request', sentByDeviceId: 'phone-1', payload: { requestId: 'req-6' } })).resolves.toBeUndefined();
+
+      await vi.waitFor(() => expect(sendSessionControlMessage).toHaveBeenCalledTimes(2));
+      const payloads = (await openedResponses()).map((sent) => sent.payload);
+      expect(payloads).toContainEqual(expect.objectContaining({ requestId: 'req-5', entries: [], error: 'disk exploded' }));
+      expect(payloads).toContainEqual({ requestId: 'req-6', projects: [], error: 'store broken' });
+    });
+
+    it('an invalid host-directory payload with a valid requestId and sender is answered with an Invalid request error', async () => {
+      const { deliver, sendSessionControlMessage, openedResponses } = startHandler();
+
+      await deliver({ type: 'host-directory-request', sentByDeviceId: 'phone-1', payload: { requestId: 'req-7', path: 42 } });
+      await deliver({ type: 'host-directory-request', sentByDeviceId: 'phone-1', payload: { requestId: 'req-8', path: '/x', includeHidden: 'yes' } });
+
+      await vi.waitFor(() => expect(sendSessionControlMessage).toHaveBeenCalledTimes(2));
+      expect(catalog.listDirectory).not.toHaveBeenCalled();
+      const responses = await openedResponses();
+      for (const response of responses) {
+        expect(response.type).toBe('host-directory-response');
+        expect(response.payload).toMatchObject({ entries: [], truncated: false, error: 'Invalid request' });
+      }
+      expect(responses.map((response) => response.payload?.requestId).sort()).toEqual(['req-7', 'req-8']);
+    });
+
+    it('catalog response and trust message types do not log an unknown control message warning', async () => {
+      const { deliver } = startHandler();
+
+      for (const type of ['host-projects-response', 'host-directory-response', 'workspace-trust-request', 'workspace-trust-response', 'workspace-trust-ack']) {
+        await deliver({ type, sentByDeviceId: 'host-1', payload: { requestId: 'req-9' } });
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(logger.ai.warn).not.toHaveBeenCalledWith('Unknown control message type:', expect.anything());
+      expect(logger.ai.warn).not.toHaveBeenCalledWith(expect.stringContaining('could not be opened'), expect.anything(), expect.anything());
     });
   });
 });

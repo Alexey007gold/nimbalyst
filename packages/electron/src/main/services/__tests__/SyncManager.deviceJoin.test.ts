@@ -8,7 +8,7 @@ const h = vi.hoisted(() => ({
   gate: { state: 'unverified', reason: null, detail: null } as import('@nimbalyst/runtime/sync').PersonalSyncWriteGateSnapshot,
   gateChanged: undefined as undefined | ((gate: import('@nimbalyst/runtime/sync').PersonalSyncWriteGateSnapshot) => void),
   joined: undefined as undefined | ((devices: unknown[]) => void),
-  settings: vi.fn(() => ({})), refresh: vi.fn(async () => {}), warn: vi.fn(),
+  settings: vi.fn(() => ({})), refresh: vi.fn(async () => {}), warn: vi.fn(), info: vi.fn(),
   sentSettings: vi.fn(async (_settings: { version: number }) => {}),
   persisted: new Map<string, unknown>(),
   failWrite: false,
@@ -16,13 +16,17 @@ const h = vi.hoisted(() => ({
   hostname: 'original-host', member: 'member', userData: '',
   deviceInfo: undefined as undefined | (() => {deviceId: string}),
   fetchIndex: vi.fn(async () => ({ complete: true, indexProtocolVersion: 2, sessions: [], projects: [], deletedSessionIds: [] } as Awaited<ReturnType<NonNullable<import('@nimbalyst/runtime/sync/types').SyncProvider['fetchIndex']>>>)),
-  publishRows: vi.fn(async (rows: import('@nimbalyst/runtime/sync/types').SessionIndexData[]) => ({ published: true, publishedSessionIds: rows.map(row => row.id) })),
+  publishRows: vi.fn(async (rows: import('@nimbalyst/runtime/sync/types').SessionIndexData[], _options?: { syncMessages?: boolean; messageSyncRequests?: Array<{ sessionId: string; sinceTimestamp: number }> }): Promise<import('@nimbalyst/runtime/sync/types').IndexPublishOutcome> => ({ published: true, publishedSessionIds: rows.map(row => row.id) })),
   loadLocal: vi.fn(async (_messages: boolean, _options: { isProjectEnabled: (id: string) => boolean }) => [] as import('@nimbalyst/runtime/sync/types').SessionIndexData[]),
+  unreadableRowKeys: vi.fn((): string[] => []),
+  sendToWindow: vi.fn(),
+  backfill: undefined as undefined | import('../sync/transcriptBackfill').TranscriptBackfill,
+  restartBackfill: () => {},
 }));
 vi.mock('@nimbalyst/runtime/sync', () => ({
   setSyncImageCompressor: vi.fn(), setSyncLocalImageLoader: vi.fn(), setSyncClientInfo: vi.fn(),
   deriveEncryptionKey: vi.fn(async () => ({})), personalSyncEncryptionSalt: vi.fn(),
-  createCollabV3Sync: (config: {getDeviceInfo: typeof h.deviceInfo}) => { h.deviceInfo = config.getDeviceInfo; return ({ getPersonalSyncWriteGate: () => h.gate, onPersonalSyncWriteGateChange: (cb: typeof h.gateChanged) => { h.gateChanged = cb; return () => {}; }, onDeviceStatusChange: (cb: typeof h.joined) => { h.joined = cb; }, syncSettings: h.sentSettings, fetchIndex: h.fetchIndex, syncSessionsToIndex: h.publishRows }); },
+  createCollabV3Sync: (config: {getDeviceInfo: typeof h.deviceInfo}) => { h.deviceInfo = config.getDeviceInfo; return ({ getPersonalSyncWriteGate: () => h.gate, onPersonalSyncWriteGateChange: (cb: typeof h.gateChanged) => { h.gateChanged = cb; return () => {}; }, onDeviceStatusChange: (cb: typeof h.joined) => { h.joined = cb; }, syncSettings: h.sentSettings, fetchIndex: h.fetchIndex, syncSessionsToIndex: h.publishRows, getUnreadableRowKeys: h.unreadableRowKeys }); },
   createSyncedSessionStore: (store: unknown) => store, createMessageSyncHandler: vi.fn(),
 }));
 vi.mock('../sync/projectConfigSync', () => ({ createProjectConfigSync: () => ({ refresh: h.refresh, stop: vi.fn() }) }));
@@ -32,16 +36,19 @@ vi.mock('@nimbalyst/runtime/storage/repositories/AISessionsRepository', () => ({
 }));
 vi.mock('../sync/projectConfigSources', () => ({ projectConfigSources: {} }));
 vi.mock('@nimbalyst/runtime/ai/server/SessionStateManager', () => ({ getSessionStateManager: () => ({ getSessionState: () => ({ status: 'idle' }) }) }));
-vi.mock('../PGLiteSessionStore', () => ({ getAllSessionsForSync: h.loadLocal, getSessionMessagesForSyncBatch: async () => new Map() }));
-vi.mock('../sync/transcriptBackfill', () => ({ transcriptBackfill: {
-  heldProjects: () => new Set(), pendingSessions: () => new Set(), recordReconcile: () => {}, settle: () => true, isWithheld: () => false,
-} }));
+vi.mock('../PGLiteSessionStore', () => ({ getAllSessionsForSync: h.loadLocal, getSessionMessagesForSyncBatch: async () => new Map(), getRemoteCreatedSessionIds: async () => [] }));
+vi.mock('../sync/transcriptBackfill', async importOriginal => {
+  const actual = await importOriginal<typeof import('../sync/transcriptBackfill')>();
+  const fresh = () => actual.createTranscriptBackfill({ read: () => h.persisted.get('transcriptBackfill'), write: next => h.persisted.set('transcriptBackfill', next) }, path => path);
+  h.restartBackfill = () => { h.backfill = fresh(); };
+  return { ...actual, transcriptBackfill: new Proxy({}, { get: (_target, key) => Reflect.get(h.backfill!, key) }) };
+});
 vi.mock('../../utils/store', () => ({
   getSessionSyncConfig: () => ({ enabled: true }), setSessionSyncConfig: vi.fn(),
   getReleaseChannel: () => 'stable', getAlphaFeatures: h.settings, getDefaultAIModel: vi.fn(),
   getPreferredAgentLanguage: vi.fn(), store: { get: (key: string) => h.persisted.get(key), set: (key: string, value: unknown) => { if (h.failWrite) throw new Error('disk full'); h.persisted.set(key, value); } },
 }));
-vi.mock('../../utils/logger', () => ({ logger: { main: { info: vi.fn(), debug: vi.fn(), warn: h.warn, error: vi.fn() } } }));
+vi.mock('../../utils/logger', () => ({ logger: { main: { info: h.info, debug: vi.fn(), warn: h.warn, error: vi.fn() } } }));
 vi.mock('../../utils/privateSettingsStore', () => ({ default: class { get(_key: string, fallback?: unknown) { return fallback; } } }));
 vi.mock('../credentials/providerCredentials', () => ({ subscribeProviderCredentialChanges: vi.fn(), getProviderCredentials: () => ({ availableKeys: () => ({}), mobileOpenAIKey: vi.fn() }) }));
 vi.mock('../CredentialService', () => ({ getCredentials: h.credentials }));
@@ -57,14 +64,14 @@ vi.mock('../PowerSaveService', () => ({ setSleepPreventionMode: vi.fn(), setSync
 vi.mock('../TrackerSyncManager', () => ({ reconnectAllTrackerSyncs: vi.fn() }));
 vi.mock('../../mcp/mcpImageCompression', () => ({ compressImageIfNeeded: vi.fn() }));
 vi.mock('@nimbalyst/runtime/ai/server/ModelRegistry', () => ({ ModelRegistry: { getAllModels: async () => [] } }));
-vi.mock('electron', () => ({ app: { getVersion: () => 'test', getPath: () => h.userData }, BrowserWindow: { getAllWindows: () => [] } }));
+vi.mock('electron', () => ({ app: { getVersion: () => 'test', getPath: () => h.userData }, BrowserWindow: { getAllWindows: () => [{ isDestroyed: () => false, webContents: { send: h.sendToWindow } }] } }));
 
 vi.mock('os', async importOriginal => ({...await importOriginal<typeof import('os')>(), hostname: () => h.hostname }));
 
 const identityRoot = mkdtempSync(join(tmpdir(), 'nimbalyst-identity-test-'));
 afterAll(() => rmSync(identityRoot, {recursive: true, force: true}));
 
-import { initializeSync, syncSettingsToMobile, triggerIncrementalSync } from '../SyncManager';
+import { initializeSync, startSeedJoinMigration, syncSettingsToMobile, triggerIncrementalSync } from '../SyncManager';
 
 beforeEach(async () => {
   vi.useFakeTimers();
@@ -73,8 +80,11 @@ beforeEach(async () => {
   h.refresh.mockResolvedValue(undefined);
   h.fetchIndex.mockReset().mockResolvedValue({ complete: true, indexProtocolVersion: 2, sessions: [], projects: [], deletedSessionIds: [] });
   h.loadLocal.mockReset().mockResolvedValue([]);
+  h.publishRows.mockReset().mockImplementation(async rows => ({ published: true, publishedSessionIds: rows.map(row => row.id) }));
+  h.unreadableRowKeys.mockReset().mockReturnValue([]);
   h.joined = undefined;
   h.persisted.clear();
+  h.restartBackfill();
   h.failWrite = false;
   h.credentials.mockReset().mockReturnValue({ encryptionKeySeed: 'seed' });
   h.userData = mkdtempSync(join(identityRoot, 'profile-'));
@@ -271,4 +281,195 @@ it('uses the same gate snapshot for initial status and live changes without clea
     h.gateChanged!(h.gate);
     expect(listener.mock.calls.at(-1)![0].personalSyncWriteGate.state).toBe('verified');
   } finally { off(); }
+});
+
+const seedJoinProgress = () => h.sendToWindow.mock.calls.filter(([channel]) => channel === 'sync:seed-join-progress').map(([, progress]) => progress);
+
+it('force-republishes rows the server already matches after a seed join and counts own rows still unreadable', async () => {
+  const now = Date.now();
+  const row = (id: string) => ({ id, title: id, provider: 'claude-code', workspaceId: '/workspace', updatedAt: now, createdAt: now, messageCount: 2 });
+  const rows = [row('a'), row('b')];
+  h.persisted.set('sessionSync', { enabledProjects: ['/workspace'] });
+  h.loadLocal.mockResolvedValue(rows);
+  h.fetchIndex.mockResolvedValue({ complete: true, indexProtocolVersion: 2, projects: [], deletedSessionIds: [],
+    sessions: rows.map(item => ({ ...item, sessionId: item.id, projectId: '/workspace', lastMessageAt: now })) });
+  h.unreadableRowKeys.mockReturnValue(['session:a', 'session:foreign', 'project:b']);
+  h.publishRows.mockImplementation(async published => {
+    expect(h.persisted.get('seedJoinMigrationPending')).toBe(true);
+    return { published: true, publishedSessionIds: published.map(item => item.id) };
+  });
+
+  await expect(startSeedJoinMigration()).resolves.toEqual({ unreadableOwnSessions: 1 });
+
+  expect(h.publishRows).toHaveBeenCalledWith(rows, expect.objectContaining({
+    syncMessages: true, messageSyncRequests: [{ sessionId: 'a', sinceTimestamp: 0 }, { sessionId: 'b', sinceTimestamp: 0 }],
+  }));
+  expect(h.persisted.get('seedJoinMigrationPending')).toBe(false);
+  expect(seedJoinProgress()).toEqual([
+    { phase: 'republishing', processed: 0, total: 2 },
+    { phase: 'republishing', processed: 2, total: 2 },
+    { phase: 'verifying' },
+    { phase: 'done', unreadableOwnSessions: 1 },
+  ]);
+});
+
+it('resumes a pending seed join migration at startup and keeps the flag until a pass is published', async () => {
+  const now = Date.now();
+  const row = { id: 'a', title: 'a', provider: 'claude-code', workspaceId: '/workspace', updatedAt: now, createdAt: now, messageCount: 2 };
+  h.persisted.set('sessionSync', { enabledProjects: ['/workspace'] });
+  h.persisted.set('seedJoinMigrationPending', true);
+  h.loadLocal.mockResolvedValue([row]);
+  h.fetchIndex.mockResolvedValue({ complete: true, indexProtocolVersion: 2, projects: [], deletedSessionIds: [],
+    sessions: [{ ...row, sessionId: row.id, projectId: '/workspace', lastMessageAt: now }] });
+  h.publishRows.mockResolvedValueOnce({ published: false, reason: 'index transport not connected', retryable: true, publishedSessionIds: [] });
+
+  await vi.advanceTimersByTimeAsync(2000);
+  await vi.waitFor(() => expect(h.publishRows).toHaveBeenCalledTimes(1));
+  expect(h.persisted.get('seedJoinMigrationPending')).toBe(true);
+  expect(seedJoinProgress().map(progress => progress.phase)).not.toContain('done');
+
+  await vi.advanceTimersByTimeAsync(10_000);
+  await vi.waitFor(() => expect(h.persisted.get('seedJoinMigrationPending')).toBe(false));
+  expect(h.publishRows).toHaveBeenCalledTimes(2);
+  expect(seedJoinProgress().at(-1)).toEqual({ phase: 'done', unreadableOwnSessions: 0 });
+});
+
+function serverBackedFixture(ids: string[], onServer: string[]) {
+  const now = Date.now();
+  const local = ids.map(id => ({ id, title: id, provider: 'claude-code', workspaceId: '/workspace', updatedAt: now, createdAt: now, messageCount: 2 }));
+  const toRow = (row: typeof local[number]) => ({ ...row, sessionId: row.id, projectId: '/workspace', lastMessageAt: now });
+  const server = new Map(local.filter(row => onServer.includes(row.id)).map(row => [row.id, toRow(row)]));
+  h.persisted.set('sessionSync', { enabledProjects: ['/workspace'] });
+  h.loadLocal.mockResolvedValue(local);
+  h.fetchIndex.mockImplementation(async () => ({ complete: true, indexProtocolVersion: 2, projects: [], deletedSessionIds: [], sessions: [...server.values()] }));
+  h.publishRows.mockImplementation(async rows => {
+    for (const row of rows) server.set(row.id, toRow(row as typeof local[number]));
+    return { published: true, publishedSessionIds: rows.map(row => row.id) };
+  });
+  return { publishedIds: () => h.publishRows.mock.calls.flatMap(([rows]) => rows.map(row => row.id)).sort() };
+}
+
+it('with the seed join flag set, startup publishes each session once and only through the migration', async () => {
+  const fixture = serverBackedFixture(['matching', 'old-key'], ['matching']);
+  h.persisted.set('seedJoinMigrationPending', true);
+  await vi.advanceTimersByTimeAsync(2000);
+  await vi.waitFor(() => expect(h.persisted.get('seedJoinMigrationPending')).toBe(false));
+  expect(fixture.publishedIds()).toEqual(['matching', 'old-key']);
+  expect(seedJoinProgress().at(-1)).toEqual({ phase: 'done', unreadableOwnSessions: 0 });
+});
+
+it('keeps other passes from publishing while the seed join migration is pending', async () => {
+  const fixture = serverBackedFixture(['matching', 'old-key'], ['matching']);
+  h.persisted.set('seedJoinMigrationPending', true);
+  h.publishRows.mockResolvedValueOnce({ published: false, reason: 'index transport not connected', retryable: true, publishedSessionIds: [] });
+  await vi.advanceTimersByTimeAsync(2000);
+  await vi.waitFor(() => expect(h.publishRows).toHaveBeenCalledTimes(1));
+  await expect(triggerIncrementalSync({ force: true })).resolves.toBeNull();
+  vi.setSystemTime(Date.now() + 6000);
+  await expect(triggerIncrementalSync()).resolves.toBeNull();
+  expect(h.publishRows).toHaveBeenCalledTimes(1);
+  const readsBeforeRetry = h.fetchIndex.mock.calls.length;
+  await vi.advanceTimersByTimeAsync(10_000);
+  await vi.waitFor(() => expect(h.persisted.get('seedJoinMigrationPending')).toBe(false));
+  await vi.advanceTimersByTimeAsync(1000);
+  const retryPassVerificationAndQueuedPass = 3;
+  expect(h.fetchIndex.mock.calls.length - readsBeforeRetry).toBe(retryPassVerificationAndQueuedPass);
+  expect(fixture.publishedIds()).toEqual(['matching', 'matching', 'old-key', 'old-key']);
+  expect(h.publishRows).toHaveBeenCalledTimes(2);
+});
+
+it('without the seed join flag, startup publishes sessions missing from the server as before', async () => {
+  const fixture = serverBackedFixture(['matching', 'missing'], ['matching']);
+  await vi.advanceTimersByTimeAsync(2000);
+  await vi.waitFor(() => expect(h.publishRows).toHaveBeenCalledTimes(1));
+  expect(h.publishRows).toHaveBeenCalledWith([expect.objectContaining({ id: 'missing' })], expect.objectContaining({ syncMessages: true }));
+  expect(fixture.publishedIds()).toEqual(['missing']);
+  expect(seedJoinProgress()).toEqual([]);
+});
+
+const failingTransport = () => {
+  const transport = { connected: false };
+  const publish = h.publishRows.getMockImplementation()!;
+  h.publishRows.mockImplementation(async (rows, options) => transport.connected
+    ? publish(rows, options)
+    : { published: false, reason: 'index transport not connected', retryable: true, publishedSessionIds: [] });
+  return transport;
+};
+const transcriptRequestIds = () => h.publishRows.mock.calls
+  .flatMap(([, options]) => options?.syncMessages ? (options.messageSyncRequests ?? []).map(request => request.sessionId) : [])
+  .sort();
+
+it('resumes an exhausted seed join migration from a later trigger, and nothing else publishes meanwhile', async () => {
+  const fixture = serverBackedFixture(['matching', 'old-key'], ['matching']);
+  h.persisted.set('seedJoinMigrationPending', true);
+  const transport = failingTransport();
+  await vi.advanceTimersByTimeAsync(2000);
+  await vi.advanceTimersByTimeAsync(4 * 5000);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(h.publishRows).toHaveBeenCalledTimes(5);
+  expect(h.persisted.get('seedJoinMigrationPending')).toBe(true);
+
+  transport.connected = true;
+  h.publishRows.mockClear();
+  vi.setSystemTime(Date.now() + 6000);
+  await expect(triggerIncrementalSync()).resolves.toBeNull();
+  await expect(triggerIncrementalSync({ force: true })).resolves.toBeNull();
+  await vi.waitFor(() => expect(h.persisted.get('seedJoinMigrationPending')).toBe(false));
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(fixture.publishedIds()).toEqual(['matching', 'old-key']);
+  expect(seedJoinProgress().at(-1)).toEqual({ phase: 'done', unreadableOwnSessions: 0 });
+});
+
+it('does not upload a forced transcript again while its first upload is still in flight', async () => {
+  serverBackedFixture(['matching', 'old-key'], ['matching']);
+  h.persisted.set('seedJoinMigrationPending', true);
+  await vi.advanceTimersByTimeAsync(2000);
+  await vi.waitFor(() => expect(h.persisted.get('seedJoinMigrationPending')).toBe(false));
+  expect(h.persisted.get('transcriptBackfill')).toEqual({ projects: [], sessions: ['matching', 'old-key'] });
+  expect(transcriptRequestIds()).toEqual(['matching', 'old-key']);
+
+  await triggerIncrementalSync({ force: true });
+  expect(transcriptRequestIds()).toEqual(['matching', 'old-key']);
+
+  h.restartBackfill();
+  await triggerIncrementalSync({ force: true });
+  expect(transcriptRequestIds()).toEqual(['matching', 'matching', 'old-key', 'old-key']);
+});
+
+it('republishes index-only the unreadable rows of sessions in projects not enabled and verifies against every local session', async () => {
+  const now = Date.now();
+  const row = (id: string, workspaceId: string) => ({ id, title: id, provider: 'claude-code', workspaceId, updatedAt: now, createdAt: now, messageCount: 2 });
+  const enabled = row('enabled', '/workspace');
+  const outside = row('outside', '/other');
+  const stuck = row('stuck', '/other');
+  const stale = { ...row('stale', '/other'), updatedAt: now - 40 * 24 * 60 * 60 * 1000 };
+  h.persisted.set('sessionSync', { enabledProjects: ['/workspace'] });
+  h.loadLocal.mockImplementation(async (_messages, { isProjectEnabled }) => [enabled, outside, stuck, stale].filter(item => isProjectEnabled(item.workspaceId)));
+  h.fetchIndex.mockResolvedValue({ complete: true, indexProtocolVersion: 2, projects: [], deletedSessionIds: [],
+    sessions: [{ ...enabled, sessionId: enabled.id, projectId: '/workspace', lastMessageAt: now }] });
+  const unreadable = new Set(['session:outside', 'session:stuck', 'session:stale', 'session:not-local']);
+  h.unreadableRowKeys.mockImplementation(() => [...unreadable]);
+  h.publishRows.mockImplementation(async rows => {
+    for (const published of rows) if (published.id !== 'stuck') unreadable.delete(`session:${published.id}`);
+    return { published: true, publishedSessionIds: rows.map(item => item.id) };
+  });
+
+  await expect(startSeedJoinMigration()).resolves.toEqual({ unreadableOwnSessions: 2 });
+
+  expect(h.publishRows).toHaveBeenCalledWith([enabled], expect.objectContaining({ syncMessages: true }));
+  expect(h.publishRows).toHaveBeenCalledWith([outside, stuck], { syncMessages: false });
+  expect(h.publishRows.mock.calls.flatMap(([rows]) => rows.map(item => item.id))).not.toContain('stale');
+  expect(seedJoinProgress().at(-1)).toEqual({ phase: 'done', unreadableOwnSessions: 2 });
+});
+
+it('logs only the final unreadable count when the seed join verification completes, including a resumed migration', async () => {
+  const fixture = serverBackedFixture(['secret-session-id'], []);
+  h.unreadableRowKeys.mockReturnValue(['session:secret-session-id']);
+  h.persisted.set('seedJoinMigrationPending', true);
+  await vi.advanceTimersByTimeAsync(2000);
+  await vi.waitFor(() => expect(h.persisted.get('seedJoinMigrationPending')).toBe(false));
+  expect(fixture.publishedIds()).toEqual(['secret-session-id']);
+  const verified = h.info.mock.calls.filter(([message]) => String(message).includes('Seed join migration verified'));
+  expect(verified).toEqual([[expect.any(String), { unreadableOwnSessions: 1 }]]);
+  expect(JSON.stringify(h.info.mock.calls)).not.toContain('secret-session-id');
 });

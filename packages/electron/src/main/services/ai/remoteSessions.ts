@@ -4,8 +4,17 @@ import { AISessionsRepository } from '@nimbalyst/runtime/storage/repositories/AI
 import { findWindowByWorkspace } from '../../window/WindowManager';
 import { encryptRemoteAttachments } from './remoteAttachments';
 import { RemoteSessionMirror } from './RemoteSessionMirror';
+import type { SyncProvider } from '@nimbalyst/runtime/sync/types';
+import { setControlChannelKey } from '../sync/controlChannelKey';
 
-export const remoteSessions = new RemoteSessionMirror({
+class ControlKeyedRemoteSessionMirror extends RemoteSessionMirror {
+  override setProvider(provider: SyncProvider | null, encryptionKey: CryptoKey | null = null): void {
+    setControlChannelKey(provider ? encryptionKey : null);
+    super.setProvider(provider, encryptionKey);
+  }
+}
+
+export const remoteSessions = new ControlKeyedRemoteSessionMirror({
   localSessionIds: async workspace => new Set((await AISessionsRepository.list(workspace, {includeArchived: true})).map(s => s.id)),
   configuredHostIds: () => { const id = readDeployment()?.node?.deviceId; return new Set(id ? [id] : []); },
   encryptAttachments: encryptRemoteAttachments,

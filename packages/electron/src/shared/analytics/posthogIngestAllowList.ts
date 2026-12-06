@@ -45,6 +45,7 @@ export const INGESTED_ALWAYS = [
   'file_save_failed',
   'ai_provider_configured',
   'sync_auth_callback_completed',
+  'sync_seed_replaced',
   'mobile_app_opened',
   'mobile_ai_message_sent',
   'mobile_session_created',

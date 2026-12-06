@@ -11,6 +11,8 @@ vi.mock('@nimbalyst/runtime/ui/icons/MaterialSymbol', () => ({
 const mocks = vi.hoisted(() => ({
   dialogRef: { current: null as { open: ReturnType<typeof vi.fn> } | null },
   accountOrgListProps: [] as Array<{ group?: { personalOrgId: string }; indented?: boolean }>,
+  seedShareOpen: [] as boolean[],
+  seedJoinOpen: [] as boolean[],
 }));
 
 /** Distinct account groups the org list was asked to render, ignoring re-renders. */
@@ -30,6 +32,18 @@ vi.mock('../../../../contexts/DialogContext', () => ({
 vi.mock('../QRPairingModal', () => ({
   QRPairingModal: () => null,
 }));
+vi.mock('../SeedShareModal', () => ({
+  SeedShareModal: ({ isOpen }: { isOpen: boolean }) => {
+    mocks.seedShareOpen.push(isOpen);
+    return null;
+  },
+}));
+vi.mock('../SeedJoinModal', () => ({
+  SeedJoinModal: ({ isOpen }: { isOpen: boolean }) => {
+    mocks.seedJoinOpen.push(isOpen);
+    return null;
+  },
+}));
 vi.mock('../../../Accounts/AccountLoginForm', () => ({
   AccountLoginForm: () => null,
 }));
@@ -42,6 +56,7 @@ vi.mock('../AccountOrgList', () => ({
 
 import { syncConfigAtom } from '../../../../store/atoms/appSettings';
 import { stytchAuthAtom } from '../../../../store/atoms/stytchAuth';
+import { seedJoinProgressAtom, type SeedJoinProgress } from '../../../../store/atoms/seedJoin';
 import {
   personalAccountsAtom,
   type PersonalAccountSummary,
@@ -141,6 +156,75 @@ describe('SyncPanel', () => {
         expect.anything(),
         expect.objectContaining({ mode: 'reauth' }),
       );
+    });
+  });
+
+  describe('desktop key transfer', () => {
+    function renderSection(section: 'mobile' | 'accounts', progress: SeedJoinProgress | null = null) {
+      const store = createStore();
+      store.set(syncConfigAtom, {
+        enabled: false,
+        serverUrl: '',
+        enabledProjects: [],
+        docSyncEnabledProjects: [],
+        idleTimeoutMinutes: 5,
+      } as any);
+      store.set(stytchAuthAtom, { isAuthenticated: true, user: { user_id: 'user-1' } });
+      store.set(personalAccountsAtom, [account()]);
+      store.set(seedJoinProgressAtom, progress);
+      render(
+        <Provider store={store}>
+          <SyncPanel section={section} />
+        </Provider>,
+      );
+      return store;
+    }
+
+    beforeEach(() => {
+      mocks.seedShareOpen.length = 0;
+      mocks.seedJoinOpen.length = 0;
+    });
+
+    it('opens the share modal from the share action and the join modal from the join action', () => {
+      renderSection('mobile');
+      expect(mocks.seedShareOpen.at(-1)).toBe(false);
+      expect(mocks.seedJoinOpen.at(-1)).toBe(false);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Share sync key with another desktop' }));
+      expect(mocks.seedShareOpen.at(-1)).toBe(true);
+      expect(mocks.seedJoinOpen.at(-1)).toBe(false);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Join sync from another desktop' }));
+      expect(mocks.seedJoinOpen.at(-1)).toBe(true);
+    });
+
+    it('never opens either modal outside the mobile section', () => {
+      renderSection('accounts');
+      fireEvent.click(screen.getByRole('button', { name: 'Share sync key with another desktop', hidden: true }));
+      fireEvent.click(screen.getByRole('button', { name: 'Join sync from another desktop', hidden: true }));
+      expect(mocks.seedShareOpen).not.toContain(true);
+      expect(mocks.seedJoinOpen).not.toContain(true);
+    });
+
+    it('keeps the unreadable count of a finished join visible with the join modal closed until dismissed', () => {
+      const store = renderSection('mobile', { phase: 'done', unreadableOwnSessions: 3 });
+      expect(mocks.seedJoinOpen).not.toContain(true);
+      screen.getByText('3 sessions are still unreadable on your other devices after joining sync from another desktop.');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+
+      expect(store.get(seedJoinProgressAtom)).toBeNull();
+      expect(screen.queryByText(/still unreadable on your other devices/)).toBeNull();
+    });
+
+    it.each<[string, SeedJoinProgress | null]>([
+      ['no progress', null],
+      ['a clean join', { phase: 'done', unreadableOwnSessions: 0 }],
+      ['a join still republishing', { phase: 'republishing', processed: 1, total: 4 }],
+    ])('shows no unreadable notice for %s', (_label, progress) => {
+      renderSection('mobile', progress);
+      expect(screen.queryByText(/still unreadable on your other devices/)).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull();
     });
   });
 

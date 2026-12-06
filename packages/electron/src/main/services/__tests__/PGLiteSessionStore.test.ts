@@ -132,6 +132,29 @@ describe('PGLiteSessionStore personal sync snapshot', () => {
     expect(db.query).toHaveBeenCalledTimes(1);
   });
 
+  it('adds remote-created sessions by id without reading metadata to find them', async () => {
+    const calls: Array<{ sql: string; params: any[] }> = [];
+    const db = {
+      query: vi.fn(async (sql: string, params: any[] = []) => {
+        calls.push({ sql, params });
+        return { rows: sql.includes('DISTINCT') ? [{ workspace_id: '/enabled' }, { workspace_id: '/disabled' }] : [] };
+      }),
+    };
+    createPGLiteSessionStore(db as any);
+
+    await getAllSessionsForSync(false, { isProjectEnabled: (workspaceId: string) => workspaceId === '/enabled', remoteCreatedSessionIds: ['remote-1', 'remote-2'] });
+    expect(calls).toHaveLength(2);
+    expect(calls[1].sql).toContain('WHERE s.workspace_id IN ($1) OR s.id IN ($2, $3)');
+    expect(calls[1].params).toEqual(['/enabled', 'remote-1', 'remote-2']);
+
+    calls.length = 0;
+    await getAllSessionsForSync(false, { isProjectEnabled: () => false, remoteCreatedSessionIds: ['remote-1'] });
+    expect(calls).toHaveLength(2);
+    expect(calls[1].sql).toContain('WHERE s.id IN ($1)');
+    expect(calls[1].params).toEqual(['remote-1']);
+    expect(calls.some((call) => call.sql.includes('remoteCreated'))).toBe(false);
+  });
+
   it('marks the message count unknown so a metadata-only publish cannot zero it', async () => {
     const db = {
       query: vi.fn(async (sql: string) => ({
