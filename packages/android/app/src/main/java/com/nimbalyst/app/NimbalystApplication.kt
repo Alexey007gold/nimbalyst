@@ -10,6 +10,9 @@ import com.nimbalyst.app.pairing.PairingStore
 import com.nimbalyst.app.analytics.AnalyticsManager
 import com.nimbalyst.app.sync.SyncManager
 import com.nimbalyst.app.sync.WebSocketClient
+import com.nimbalyst.app.ui.hostprojects.HostLocalCatalog
+import com.nimbalyst.app.ui.hostprojects.HostProjectsModel
+import kotlinx.coroutines.flow.first
 import android.util.Log
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -51,6 +54,19 @@ class NimbalystApplication : Application() {
             pairingStore = pairingStore,
             notificationManager = notificationManager,
             scope = applicationScope
+        )
+    }
+
+    val hostProjects: HostProjectsModel by lazy {
+        HostProjectsModel(
+            scope = applicationScope,
+            fetch = { host -> syncManager.hostCatalog.hostProjects(host) },
+            local = {
+                HostLocalCatalog(
+                    sessions = repository.observeActiveSessions().first(),
+                    projectNames = repository.observeProjects().first().associate { it.id to it.name },
+                )
+            },
         )
     }
 

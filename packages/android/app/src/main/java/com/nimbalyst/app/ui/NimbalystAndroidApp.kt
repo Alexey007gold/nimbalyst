@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import com.nimbalyst.app.sync.ExecutionHosts
+import com.nimbalyst.app.sync.hostPathName
 import com.nimbalyst.app.transcript.TranscriptWebViewPool
 import com.nimbalyst.app.ui.navigation.AppSaveFailureBanner
 import com.nimbalyst.app.ui.navigation.ComputerPicker
@@ -236,6 +237,7 @@ private fun MainApp(navigation: WorkspaceNavigation, sessionStores: SessionDetai
                 val projectId = state.projectId
                 if (projectId == null) {
                     ProjectListScreen(
+                        hostDeviceId = state.hostDeviceId,
                         onOpenProject = { project ->
                             navigation.chooseProject(project.id)
                             AnalyticsManager.capture("mobile_project_selected")
@@ -295,7 +297,7 @@ private fun MainApp(navigation: WorkspaceNavigation, sessionStores: SessionDetai
         }
     }
 
-    val projectName = projects.firstOrNull { it.id == nav.projectId }?.name
+    val projectName = projects.firstOrNull { it.id == nav.projectId }?.name ?: nav.projectId?.let(::hostPathName)
 
     // Banners sit above the workspace and take the status bar inset from it.
     val authHealth by app.syncManager.authHealth.collectAsState()

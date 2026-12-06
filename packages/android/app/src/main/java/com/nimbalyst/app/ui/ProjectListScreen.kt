@@ -25,10 +25,12 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +50,9 @@ import androidx.compose.ui.unit.dp
 import com.nimbalyst.app.NimbalystApplication
 import com.nimbalyst.app.R
 import com.nimbalyst.app.data.ProjectEntity
+import com.nimbalyst.app.sync.ExecutionHosts
+import com.nimbalyst.app.ui.hostprojects.HostProjectsState
+import com.nimbalyst.app.ui.hostprojects.hostProjectRows
 import com.nimbalyst.app.ui.theme.NimbalystColors
 import com.nimbalyst.app.utils.RelativeTimestamp
 import kotlinx.coroutines.delay
@@ -58,12 +63,28 @@ import kotlinx.coroutines.launch
 fun ProjectListScreen(
     onOpenProject: (ProjectEntity) -> Unit,
     onOpenSettings: () -> Unit,
+    hostDeviceId: String? = null,
     toolbarActions: @Composable RowScope.() -> Unit = {},
 ) {
     val app = LocalContext.current.applicationContext as NimbalystApplication
-    val projects by app.repository.observeProjects().collectAsState(initial = emptyList())
+    val allProjects by app.repository.observeProjects().collectAsState(initial = emptyList())
+    val activeSessions by app.repository.observeActiveSessions().collectAsState(initial = emptyList())
+    val connectedDevices by app.syncManager.connectedDevices.collectAsState()
+    val loadedHostState by app.hostProjects.state.collectAsState()
+    val hostState = loadedHostState.takeIf { it.host == hostDeviceId } ?: HostProjectsState(loading = hostDeviceId != null)
     var isRefreshing by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
+
+    val hostOnline = hostDeviceId != null &&
+        connectedDevices.any { it.deviceId == hostDeviceId && ExecutionHosts.isHost(it) && ExecutionHosts.isOnline(it) }
+    LaunchedEffect(hostDeviceId, hostOnline) { app.hostProjects.load(hostDeviceId) }
+
+    val projects = remember(hostDeviceId, hostState.items, activeSessions, allProjects) {
+        if (hostDeviceId == null) allProjects else hostProjectRows(hostDeviceId, hostState.items, activeSessions)
+    }
+    val otherProjects = remember(hostDeviceId, hostState.unattributedProjectIds, allProjects) {
+        if (hostDeviceId == null) emptyList() else allProjects.filter { it.id in hostState.unattributedProjectIds }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         CenterAlignedTopAppBar(
@@ -92,6 +113,7 @@ fun ProjectListScreen(
             onRefresh = {
                 isRefreshing = true
                 app.syncManager.requestFullSync()
+                hostDeviceId?.let { app.hostProjects.load(it) }
                 coroutineScope.launch {
                     delay(1000)
                     isRefreshing = false
@@ -99,21 +121,55 @@ fun ProjectListScreen(
             },
             modifier = Modifier.fillMaxSize()
         ) {
-            if (projects.isEmpty()) {
-                ProjectsEmptyState()
+            if (projects.isEmpty() && otherProjects.isEmpty()) {
+                if (hostState.loading) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                    }
+                } else {
+                    ProjectsEmptyState(failure = hostState.failure)
+                }
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)
                 ) {
                     item(key = "branding") { BrandingHeader() }
-                    itemsIndexed(projects, key = { _, project -> project.id }) { index, project ->
+                    hostState.failure?.let { failure ->
+                        item(key = "host-failure") {
+                            Text(
+                                text = failure,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(start = 4.dp, bottom = 12.dp)
+                            )
+                        }
+                    }
+                    itemsIndexed(projects, key = { _, project -> "host:${project.id}" }) { index, project ->
                         ProjectRow(
                             project = project,
                             isFirst = index == 0,
                             isLast = index == projects.lastIndex,
                             onClick = { onOpenProject(project) }
                         )
+                    }
+                    if (otherProjects.isNotEmpty()) {
+                        item(key = "other-header") {
+                            Text(
+                                text = stringResource(R.string.projects_other_or_older),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 8.dp)
+                            )
+                        }
+                        itemsIndexed(otherProjects, key = { _, project -> "other:${project.id}" }) { index, project ->
+                            ProjectRow(
+                                project = project,
+                                isFirst = index == 0,
+                                isLast = index == otherProjects.lastIndex,
+                                onClick = { onOpenProject(project) }
+                            )
+                        }
                     }
                 }
             }
@@ -221,7 +277,7 @@ private fun ProjectRow(
 }
 
 @Composable
-private fun ProjectsEmptyState() {
+private fun ProjectsEmptyState(failure: String? = null) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -243,7 +299,7 @@ private fun ProjectsEmptyState() {
                 style = MaterialTheme.typography.headlineSmall
             )
             Text(
-                text = stringResource(R.string.projects_empty),
+                text = failure ?: stringResource(R.string.projects_empty),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center

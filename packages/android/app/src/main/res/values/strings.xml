@@ -27,6 +27,7 @@
     <string name="projects_header">Projects</string>
     <string name="projects_empty_title">No Projects</string>
     <string name="projects_empty">Projects will appear here once synced from the desktop app.</string>
+    <string name="projects_other_or_older">Other or older</string>
     <string name="settings">Settings</string>
     <plurals name="project_session_count">
         <item quantity="one">%1$d session</item>
