@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { useAtomValue, useSetAtom } from 'jotai';
 import {
   loadRemoteProjectsAtom,
@@ -11,6 +12,10 @@ export function ProjectList({ hostDeviceId }: { hostDeviceId: string }) {
   const reload = useSetAtom(loadRemoteProjectsAtom);
   const openFolder = useSetAtom(openRemoteFolder);
   const selectProject = useSetAtom(selectedRemoteProjectAtom);
+
+  useEffect(() => {
+    if (!loading) void reload(hostDeviceId);
+  }, [hostDeviceId]);
 
   return (
     <section className="remote-project-list flex flex-col gap-2 p-4">
