@@ -61,6 +61,8 @@ import com.nimbalyst.app.data.SessionEntity
 import com.nimbalyst.app.ui.navigation.WorkspaceNavigation
 import com.nimbalyst.app.ui.sessionlist.CreateKind
 import com.nimbalyst.app.ui.sessionlist.CreateMenu
+import com.nimbalyst.app.ui.sessionlist.CreationChoice
+import com.nimbalyst.app.ui.sessionlist.CreationPreferences
 import com.nimbalyst.app.ui.sessionlist.LastUsedModel
 import com.nimbalyst.app.ui.sessionlist.ModelPickerDialog
 import com.nimbalyst.app.ui.sessionlist.MoveToWorkstreamDialog
@@ -171,6 +173,7 @@ fun SessionListScreen(
     var moveTarget by remember { mutableStateOf<SessionEntity?>(null) }
 
     val lastUsedModel = remember { LastUsedModel(context) }
+    val creationPreferences = remember { CreationPreferences(context) }
     var selectedModelId by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(availableModels, desktopDefaultModel) {
         if (selectedModelId == null || availableModels.none { it.id == selectedModelId }) {
@@ -233,8 +236,14 @@ fun SessionListScreen(
         toggledGroups = toggledGroups + key
     }
 
-    fun create(kind: CreateKind, modelId: String?, workstream: SessionListGrouping.Group?) {
-        actions.create(kind, modelId, parentSessionId = workstream?.parent?.id)
+    fun create(kind: CreateKind, choice: CreationChoice?, workstream: SessionListGrouping.Group?) {
+        actions.create(
+            kind,
+            choice?.modelId,
+            parentSessionId = workstream?.parent?.id,
+            effortLevel = choice?.effortLevel,
+            thinkingMode = choice?.thinkingMode,
+        )
         workstream?.let { expand(it.key) }
     }
 
@@ -420,11 +429,14 @@ fun SessionListScreen(
             ),
             models = availableModels,
             initialModelId = selectedModelId,
-            onCreate = { id ->
+            initialEffortLevel = creationPreferences.effortLevel(),
+            initialThinkingMode = creationPreferences.thinkingMode(),
+            onCreate = { choice ->
                 pendingCreate = null
-                selectedModelId = id
-                lastUsedModel.set(id)
-                create(kind, id, workstream)
+                selectedModelId = choice.modelId
+                lastUsedModel.set(choice.modelId)
+                creationPreferences.remember(choice.effortLevel, choice.thinkingMode)
+                create(kind, choice, workstream)
             },
             onDismiss = { pendingCreate = null }
         )

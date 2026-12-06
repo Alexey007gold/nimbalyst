@@ -29,6 +29,8 @@ data class SessionCreationOptions(
     val model: String? = null,
     /** e.g. "meta-agent". */
     val agentRole: String? = null,
+    val effortLevel: String? = null,
+    val thinkingMode: String? = null,
     /** The host to create on; null picks one with [ExecutionHosts.creationTarget]. */
     val targetDeviceId: String? = null,
     /** Composer text to seed into the new session once it exists. Never sent to the desktop. */
@@ -83,6 +85,8 @@ internal fun buildCreateSessionRequest(
                 provider = options.provider,
                 model = options.model,
                 agentRole = options.agentRole,
+                effortLevel = options.effortLevel,
+                thinkingMode = options.thinkingMode,
                 timestamp = now
             ),
             targetDeviceId = target.deviceId

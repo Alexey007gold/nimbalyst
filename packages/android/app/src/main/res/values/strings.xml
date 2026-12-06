@@ -28,6 +28,17 @@
     <string name="projects_empty_title">No Projects</string>
     <string name="projects_empty">Projects will appear here once synced from the desktop app.</string>
     <string name="projects_other_or_older">Other or older</string>
+    <string name="creation_effort">Effort</string>
+    <string name="creation_thinking">Thinking</string>
+    <string name="creation_host_default">Computer default</string>
+    <string name="creation_thinking_on">On</string>
+    <string name="creation_thinking_off">Off</string>
+    <string name="creation_effort_low">Low</string>
+    <string name="creation_effort_medium">Medium</string>
+    <string name="creation_effort_high">High</string>
+    <string name="creation_effort_xhigh">xHigh</string>
+    <string name="creation_effort_max">Max</string>
+    <string name="creation_effort_ultra">Ultra</string>
     <string name="folder_picker_browse">Browse folders</string>
     <string name="folder_picker_title">Choose a folder</string>
     <string name="folder_picker_close">Close</string>

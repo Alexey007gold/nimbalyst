@@ -159,6 +159,20 @@ class SyncManagerApiTest {
     }
 
     @Test
+    fun `a create request carries the chosen effort and thinking mode, and omits them when unset`() = runBlocking<Unit> {
+        deliver("devicesList") { add("devices", JsonArray().apply { add(device("mac")) }) }
+
+        manager.createSession(SessionCreationOptions(projectId = "/p", effortLevel = "xhigh", thinkingMode = "disabled")).getOrThrow()
+        manager.createSession(SessionCreationOptions(projectId = "/p")).getOrThrow()
+
+        val requests = sent("createSessionRequest").map { it.getAsJsonObject("request") }
+        assertEquals("xhigh", requests[0].get("effortLevel").asString)
+        assertEquals("disabled", requests[0].get("thinkingMode").asString)
+        assertFalse(requests[1].has("effortLevel"))
+        assertFalse(requests[1].has("thinkingMode"))
+    }
+
+    @Test
     fun `creation with no online host fails without sending, and a refusal completes as failed`() = runBlocking<Unit> {
         deliver("devicesList") { add("devices", JsonArray().apply { add(device("mac", online = false)) }) }
         assertTrue(manager.createSession(SessionCreationOptions(projectId = "/p")).isFailure)

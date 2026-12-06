@@ -35,6 +35,33 @@ class SessionListActionsTest {
     }
 
     @Test
+    fun `create options carry a known effort level and thinking mode`() {
+        val options = creationOptions(
+            CreateKind.SESSION, "p", "claude-code:opus", targetDeviceId = "desk", effortLevel = "ultra", thinkingMode = "enabled"
+        )
+        assertEquals("ultra", options.effortLevel)
+        assertEquals("enabled", options.thinkingMode)
+    }
+
+    @Test
+    fun `create options drop an effort level or thinking mode the host would not know`() {
+        val options = creationOptions(
+            CreateKind.SESSION, "p", "claude-code:opus", targetDeviceId = "desk", effortLevel = "turbo", thinkingMode = "maybe"
+        )
+        assertNull(options.effortLevel)
+        assertNull(options.thinkingMode)
+        val untouched = creationOptions(CreateKind.SESSION, "p", null, targetDeviceId = null)
+        assertNull(untouched.effortLevel)
+        assertNull(untouched.thinkingMode)
+    }
+
+    @Test
+    fun `the offered effort levels and thinking modes are the ones hosts accept`() {
+        assertEquals(listOf("low", "medium", "high", "xhigh", "max", "ultra"), CreationDefaults.effortLevels)
+        assertEquals(listOf("enabled", "disabled"), CreationDefaults.thinkingModes)
+    }
+
+    @Test
     fun `long-press actions follow the row kind and group actions cover every member`() {
         fun s(id: String, archived: Boolean = false, worktreeId: String? = null) =
             SessionEntity(id = id, projectId = "p", isArchived = archived, worktreeId = worktreeId, createdAt = 0, updatedAt = 0)

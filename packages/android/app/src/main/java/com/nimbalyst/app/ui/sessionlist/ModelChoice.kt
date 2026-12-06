@@ -2,6 +2,10 @@ package com.nimbalyst.app.ui.sessionlist
 
 import android.content.Context
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -11,6 +15,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -41,6 +47,30 @@ internal fun resolveModel(available: List<SyncedAvailableModel>, lastUsed: Strin
 /** "claude-code:opus" -> "claude-code". */
 internal fun providerFromModelId(modelId: String?): String? = modelId?.substringBefore(':')
 
+internal object CreationDefaults {
+    val effortLevels = listOf("low", "medium", "high", "xhigh", "max", "ultra")
+    val thinkingModes = listOf("enabled", "disabled")
+}
+
+internal data class CreationChoice(val modelId: String, val effortLevel: String?, val thinkingMode: String?)
+
+internal class CreationPreferences(context: Context) {
+    private val prefs = context.getSharedPreferences("nimbalyst_model_prefs", Context.MODE_PRIVATE)
+
+    fun effortLevel(): String? = prefs.getString(EFFORT_KEY, null)?.takeIf { it in CreationDefaults.effortLevels }
+
+    fun thinkingMode(): String? = prefs.getString(THINKING_KEY, null)?.takeIf { it in CreationDefaults.thinkingModes }
+
+    fun remember(effortLevel: String?, thinkingMode: String?) {
+        prefs.edit().putString(EFFORT_KEY, effortLevel).putString(THINKING_KEY, thinkingMode).apply()
+    }
+
+    private companion object {
+        const val EFFORT_KEY = "last_used_effort_level"
+        const val THINKING_KEY = "last_used_thinking_mode"
+    }
+}
+
 /** The last model chosen in the picker, kept on this device like iOS. */
 internal class LastUsedModel(context: Context) {
     private val prefs = context.getSharedPreferences("nimbalyst_model_prefs", Context.MODE_PRIVATE)
@@ -59,10 +89,14 @@ internal fun ModelPickerDialog(
     title: String,
     models: List<SyncedAvailableModel>,
     initialModelId: String?,
-    onCreate: (String) -> Unit,
+    onCreate: (CreationChoice) -> Unit,
     onDismiss: () -> Unit,
+    initialEffortLevel: String? = null,
+    initialThinkingMode: String? = null,
 ) {
     var selectedModelId by rememberSaveable { mutableStateOf(initialModelId) }
+    var selectedEffort by rememberSaveable { mutableStateOf(initialEffortLevel) }
+    var selectedThinking by rememberSaveable { mutableStateOf(initialThinkingMode) }
     val isAgent = { m: SyncedAvailableModel -> m.provider == "claude-code" || m.provider == "openai-codex" }
     val sections: List<Pair<Int, List<SyncedAvailableModel>>> = listOf(
         R.string.model_picker_agents to models.filter(isAgent),
@@ -74,6 +108,16 @@ internal fun ModelPickerDialog(
         title = { Text(title) },
         text = {
             LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
+                if (models.firstOrNull { it.id == selectedModelId }?.let(isAgent) == true) {
+                    item(key = "effort-and-thinking") {
+                        EffortAndThinkingControls(
+                            effortLevel = selectedEffort,
+                            thinkingMode = selectedThinking,
+                            onEffortChange = { selectedEffort = it },
+                            onThinkingChange = { selectedThinking = it }
+                        )
+                    }
+                }
                 sections.forEach { (title, sectionModels) ->
                     item(key = "h-$title") {
                         Text(
@@ -110,10 +154,80 @@ internal fun ModelPickerDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { selectedModelId?.let(onCreate) }, enabled = selectedModelId != null) {
+            TextButton(
+                onClick = {
+                    selectedModelId?.let { id ->
+                        val agent = models.firstOrNull { it.id == id }?.let(isAgent) == true
+                        onCreate(CreationChoice(id, selectedEffort.takeIf { agent }, selectedThinking.takeIf { agent }))
+                    }
+                },
+                enabled = selectedModelId != null
+            ) {
                 Text(stringResource(R.string.model_picker_create))
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.session_action_cancel)) } }
     )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EffortAndThinkingControls(
+    effortLevel: String?,
+    thinkingMode: String?,
+    onEffortChange: (String?) -> Unit,
+    onThinkingChange: (String?) -> Unit,
+) {
+    Column(modifier = Modifier.padding(bottom = 4.dp)) {
+        Text(
+            text = stringResource(R.string.creation_effort),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp, bottom = 4.dp)
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = effortLevel == null,
+                onClick = { onEffortChange(null) },
+                label = { Text(stringResource(R.string.creation_host_default)) }
+            )
+            CreationDefaults.effortLevels.forEach { level ->
+                FilterChip(
+                    selected = effortLevel == level,
+                    onClick = { onEffortChange(level) },
+                    label = { Text(stringResource(effortLabel(level))) }
+                )
+            }
+        }
+        Text(
+            text = stringResource(R.string.creation_thinking),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = thinkingMode == null,
+                onClick = { onThinkingChange(null) },
+                label = { Text(stringResource(R.string.creation_host_default)) }
+            )
+            CreationDefaults.thinkingModes.forEach { mode ->
+                FilterChip(
+                    selected = thinkingMode == mode,
+                    onClick = { onThinkingChange(mode) },
+                    label = { Text(stringResource(if (mode == "enabled") R.string.creation_thinking_on else R.string.creation_thinking_off)) }
+                )
+            }
+        }
+        HorizontalDivider(modifier = Modifier.padding(top = 12.dp))
+    }
+}
+
+private fun effortLabel(level: String): Int = when (level) {
+    "low" -> R.string.creation_effort_low
+    "medium" -> R.string.creation_effort_medium
+    "high" -> R.string.creation_effort_high
+    "xhigh" -> R.string.creation_effort_xhigh
+    "max" -> R.string.creation_effort_max
+    else -> R.string.creation_effort_ultra
 }
