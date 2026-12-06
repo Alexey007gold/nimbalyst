@@ -5,6 +5,7 @@ import { registerInteractiveWidgetHost, unregisterInteractiveWidgetHost } from '
 import { ModelIdentifier } from '@nimbalyst/runtime/ai/server/types';
 import type { InteractiveWidgetHost } from '@nimbalyst/runtime/ui/AgentTranscript/components/CustomToolWidgets/InteractiveWidgetHost';
 import type { RemoteTurnOptions } from '@nimbalyst/runtime/sync/types';
+import type { TranscriptViewMessage } from '@nimbalyst/runtime/ai/server/transcript/TranscriptProjector';
 import {
   acquireRemoteProjectSession,
   remoteProjectSessionErrorAtom,
@@ -12,7 +13,7 @@ import {
   remoteProjectSnapshotAtom,
 } from '../../store/listeners/remoteProjectViews';
 import { remoteErrorText } from '../../store/atoms/remoteProjects';
-import { sessionDraftInputAtom, sessionDraftLocalModifiedAtAtom } from '../../store/atoms/sessions';
+import { nextOptimisticId, sessionDraftInputAtom, sessionDraftLocalModifiedAtAtom } from '../../store/atoms/sessions';
 import { defaultAgentModelAtom } from '../../store/atoms/appSettings';
 import { SessionAIInput } from '../UnifiedAI/SessionAIInput';
 import type { RemoteProjectRef } from '../../../shared/remoteSessions';
@@ -103,6 +104,59 @@ function withoutHostAttachments<T extends { attachments?: unknown }>(messages: r
   });
 }
 
+export interface PendingPrompt {
+  message: TranscriptViewMessage;
+  hostCopiesAtSend: number;
+}
+
+function promptText(text: string | undefined): string {
+  return (text ?? '').trim();
+}
+
+function countUserPrompts(messages: readonly TranscriptViewMessage[], text: string): number {
+  return messages.filter((message) => message.type === 'user_message' && promptText(message.text) === text).length;
+}
+
+export function createPendingPrompt(
+  hostMessages: readonly TranscriptViewMessage[],
+  text: string,
+  mode: 'agent' | 'planning' | undefined,
+): PendingPrompt {
+  return {
+    message: {
+      id: nextOptimisticId(),
+      sequence: -1,
+      createdAt: new Date(),
+      type: 'user_message',
+      text,
+      subagentId: null,
+      mode,
+      optimistic: true,
+    },
+    hostCopiesAtSend: countUserPrompts(hostMessages, promptText(text)),
+  };
+}
+
+export function withPendingPrompts(
+  hostMessages: readonly TranscriptViewMessage[],
+  pending: readonly PendingPrompt[],
+): TranscriptViewMessage[] {
+  if (pending.length === 0) return [...hostMessages];
+  const waiting: TranscriptViewMessage[] = [];
+  const byText = new Map<string, PendingPrompt[]>();
+  for (const prompt of pending) {
+    const text = promptText(prompt.message.text);
+    byText.set(text, [...(byText.get(text) ?? []), prompt]);
+  }
+  for (const [text, prompts] of byText) {
+    const baseline = Math.min(...prompts.map((prompt) => prompt.hostCopiesAtSend));
+    const acknowledged = Math.max(0, countUserPrompts(hostMessages, text) - baseline);
+    for (const prompt of prompts.slice(acknowledged)) waiting.push(prompt.message);
+  }
+  waiting.sort((a, b) => b.id - a.id);
+  return [...hostMessages, ...waiting];
+}
+
 interface RemoteProjectTranscriptProps {
   projectRef: RemoteProjectRef;
   sessionId: string;
@@ -118,12 +172,17 @@ export function RemoteProjectTranscript({ projectRef, sessionId }: RemoteProject
   const [prompt, setPrompt] = useAtom(sessionDraftInputAtom(sessionId));
   const setModified = useSetAtom(sessionDraftLocalModifiedAtAtom(sessionId));
   const [turnOptions, setTurnOptions] = useState<RemoteTurnOptions>({ mode: 'agent', effortLevel: 'high' });
+  const [pendingPrompts, setPendingPrompts] = useState<PendingPrompt[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const callbacks = useRef<RemoteWidgetHostCallbacks>({ onError: setError, onNotice: setNotice });
 
   useEffect(() => acquireRemoteProjectSession(ref, sessionId), [ref, sessionId]);
+
+  useEffect(() => {
+    setPendingPrompts([]);
+  }, [ref, sessionId]);
 
   useEffect(() => {
     const host = createRemoteProjectWidgetHost(ref, sessionId, {
@@ -135,7 +194,10 @@ export function RemoteProjectTranscript({ projectRef, sessionId }: RemoteProject
   }, [ref, sessionId]);
 
   const hostMessages = snapshot?.session.messages;
-  const transcriptMessages = useMemo(() => withoutHostAttachments(hostMessages ?? []), [hostMessages]);
+  const transcriptMessages = useMemo(
+    () => withPendingPrompts(withoutHostAttachments(hostMessages ?? []), pendingPrompts),
+    [hostMessages, pendingPrompts],
+  );
   const sessionProvider = snapshot?.session.provider;
   const chosenModel = turnOptions.model ?? snapshot?.session.model;
   const currentModel = chosenModel ?? defaultModel;
@@ -155,6 +217,10 @@ export function RemoteProjectTranscript({ projectRef, sessionId }: RemoteProject
           [],
           chosenModel ? { ...turnOptions, model: chosenModel } : turnOptions,
         );
+        setPendingPrompts((previous) => [
+          ...previous,
+          createPendingPrompt(withoutHostAttachments(hostMessages ?? []), text, turnOptions.mode),
+        ]);
         setPrompt('');
         setModified(Date.now());
       } catch (err) {
@@ -163,7 +229,7 @@ export function RemoteProjectTranscript({ projectRef, sessionId }: RemoteProject
         setBusy(false);
       }
     },
-    [busy, prompt, ref, sessionId, turnOptions, chosenModel, setPrompt, setModified],
+    [busy, prompt, ref, sessionId, turnOptions, chosenModel, hostMessages, setPrompt, setModified],
   );
 
   const cancel = useCallback(async () => {

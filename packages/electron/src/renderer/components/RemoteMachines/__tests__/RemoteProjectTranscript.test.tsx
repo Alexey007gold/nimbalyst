@@ -138,6 +138,43 @@ describe('RemoteProjectTranscript', () => {
     expect(invokedChannels().every((channel) => REMOTE_CHANNELS.has(channel))).toBe(true);
   });
 
+  it('shows the sent prompt in the transcript before the host has synced it, then lets the host copy replace it', async () => {
+    const userRow = (id: number, text: string) => ({ id, sequence: id, createdAt: new Date(), type: 'user_message', text, subagentId: null });
+    const shownTexts = () => (transcriptProps.current?.messages as Array<{ type: string; text?: string }>)
+      .filter((message) => message.type === 'user_message').map((message) => message.text);
+    mount(<RemoteProjectTranscript projectRef={ref} sessionId="s1" />);
+    act(() => appStore.set(remoteProjectSnapshotAtom('pc:s1'), snapshot('s1', { session: { id: 's1', messages: [userRow(1, 'First')], provider: 'claude-code', model: 'claude-code:opus' } as never })));
+    await screen.findByText('Model claude-code:opus');
+
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Second' } });
+    fireEvent.click(screen.getByText('Send'));
+    act(() => appStore.set(remoteProjectSnapshotAtom('pc:s1'), snapshot('s1', { executing: true, session: { id: 's1', messages: [userRow(1, 'First')], provider: 'claude-code', model: 'claude-code:opus' } as never })));
+
+    await waitFor(() => expect(shownTexts()).toEqual(['First', 'Second']));
+    expect(transcriptProps.current?.isProcessing).toBe(true);
+
+    act(() => appStore.set(remoteProjectSnapshotAtom('pc:s1'), snapshot('s1', { executing: true, session: { id: 's1', messages: [userRow(1, 'First'), userRow(2, 'Second')], provider: 'claude-code', model: 'claude-code:opus' } as never })));
+
+    await waitFor(() => expect(shownTexts()).toEqual(['First', 'Second']));
+    expect((transcriptProps.current?.messages as Array<{ optimistic?: boolean }>).some((message) => message.optimistic)).toBe(false);
+  });
+
+  it('does not show a prompt that failed to send', async () => {
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'ai:queueRemoteProjectPrompt') throw new Error('Error invoking remote method: Error: The sandbox is offline.');
+      return undefined;
+    });
+    mount(<RemoteProjectTranscript projectRef={ref} sessionId="s1" />);
+    act(() => appStore.set(remoteProjectSnapshotAtom('pc:s1'), snapshot('s1')));
+    await screen.findByText('Model claude-code:opus');
+
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Lost' } });
+    fireEvent.click(screen.getByText('Send'));
+
+    await screen.findByRole('alert');
+    expect((transcriptProps.current?.messages as unknown[]).length).toBe(0);
+  });
+
   it('turns off attachments, workspace suggestions and draft persistence in the composer', async () => {
     mount(<RemoteProjectTranscript projectRef={ref} sessionId="s1" />);
     act(() => appStore.set(remoteProjectSnapshotAtom('pc:s1'), snapshot('s1')));
