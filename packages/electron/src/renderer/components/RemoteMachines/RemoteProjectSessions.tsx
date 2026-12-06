@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 import type { SessionMeta } from '@nimbalyst/runtime/ai/adapters/sessionStore';
 import { formatTimeAgo } from '@nimbalyst/runtime/utils/dateUtils';
@@ -17,7 +17,7 @@ import {
   remoteProjectSnapshotAtom,
 } from '../../store/listeners/remoteProjectViews';
 import { sessionDraftInputAtom, sessionDraftLocalModifiedAtAtom } from '../../store/atoms/sessions';
-import { defaultAgentModelAtom } from '../../store/atoms/appSettings';
+import { defaultAgentModelAtom, setAgentModeSettingsAtom } from '../../store/atoms/appSettings';
 import { SessionAIInput } from '../UnifiedAI/SessionAIInput';
 import { RemoteProjectTranscript, providerOfModel } from './RemoteProjectTranscript';
 import type { RemoteProjectRef } from '../../../shared/remoteSessions';
@@ -64,15 +64,14 @@ function NewSessionComposer({ projectRef, composerId }: { projectRef: RemoteProj
   const defaultModel = useAtomValue(defaultAgentModelAtom);
   const [prompt, setPrompt] = useAtom(sessionDraftInputAtom(composerId));
   const setModified = useSetAtom(sessionDraftLocalModifiedAtAtom(composerId));
-  const [model, setModel] = useState<string | null>(null);
-  const selectedModel = model ?? defaultModel;
+  const setAgentModeSettings = useSetAtom(setAgentModeSettingsAtom);
   const hostName = machines.find((machine) => machine.deviceId === projectRef.hostDeviceId)?.name ?? projectRef.hostDeviceId;
 
   const start = async (text: string = prompt) => {
     const sessionId = await create(projectRef, {
       prompt: text,
-      provider: providerOfModel(selectedModel),
-      model: selectedModel,
+      provider: providerOfModel(defaultModel),
+      model: defaultModel,
     });
     if (sessionId) {
       setPrompt('');
@@ -113,9 +112,9 @@ function NewSessionComposer({ projectRef, composerId }: { projectRef: RemoteProj
         onSend={(text) => void start(text)}
         disabled={pending}
         sessionHasMessages={false}
-        currentProvider={providerOfModel(selectedModel) ?? null}
-        currentModel={selectedModel}
-        onModelChange={setModel}
+        currentProvider={providerOfModel(defaultModel) ?? null}
+        currentModel={defaultModel}
+        onModelChange={(model) => setAgentModeSettings({ defaultModel: model })}
       />
     </div>
   );

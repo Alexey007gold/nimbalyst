@@ -294,6 +294,22 @@ describe('RemoteProjectSessions', () => {
     expect((screen.getByRole('button', { name: 'New session' }) as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it('a model picked for a new remote session is the saved default, so the next new session starts on it', async () => {
+    appStore.set(agentModeSettingsAtom, (previous) => ({ ...previous, defaultModel: 'openai-codex:gpt-5' }));
+    invoke.mockImplementation(async (channel: string) => (channel === 'ai:remoteProjectSessions' ? [] : undefined));
+    const first = mount(<RemoteProjectSessions projectRef={ref} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'New session' }));
+
+    fireEvent.click(screen.getByText('Pick Sonnet'));
+
+    expect(appStore.get(agentModeSettingsAtom).defaultModel).toBe('claude-code:sonnet');
+    first.unmount();
+
+    mount(<RemoteProjectSessions projectRef={ref} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'New session' }));
+    expect(inputProps.current?.currentModel).toBe('claude-code:sonnet');
+  });
+
   it('shows the error text when creating a session fails', async () => {
     invoke.mockImplementation(async (channel: string) => {
       if (channel === 'ai:remoteProjectSessions') return [];
