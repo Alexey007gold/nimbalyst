@@ -18,6 +18,8 @@ import {
 import { safeHandle, safeOn } from '../utils/ipcRegistry';
 import { resolveProjectPath, isWorktreePath } from '../utils/workspaceDetection';
 import { getDialogDefaultPath, rememberDialogSelection } from '../utils/dialogPaths';
+import type { WorkspaceTrustChoice } from '@nimbalyst/collab-protocol';
+import { getTrustChoiceSettings } from '../../shared/trustChoiceSettings';
 
 /**
  * Broadcast permission changes to all renderer processes.
@@ -48,9 +50,15 @@ function broadcastPermissionChange(workspacePath: string): void {
   });
 }
 
-export async function grantWorkspaceTrust(workspacePath: string): Promise<string> {
+export async function grantWorkspaceTrust(workspacePath: string, choice?: WorkspaceTrustChoice): Promise<string> {
   const resolvedPath = await resolveWorkspacePathForPermissions(workspacePath);
-  getPermissionService().trustWorkspace(resolvedPath);
+  if (choice) {
+    const settings = getTrustChoiceSettings(choice);
+    getPermissionService().trustWorkspace(resolvedPath, settings.permissionMode);
+    getPermissionService().setAllowAllUsesClassifier(resolvedPath, settings.allowAllUsesClassifier);
+  } else {
+    getPermissionService().trustWorkspace(resolvedPath);
+  }
   logger.main.info('[PermissionHandlers] Workspace trusted:', resolvedPath);
   broadcastPermissionChange(resolvedPath);
   void retryBackendModulesAwaitingTrust(getDefaultBackendModuleLifecycleDeps()).catch((error) =>

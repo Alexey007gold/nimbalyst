@@ -486,6 +486,23 @@ describe('machine and project keyed remote control', () => {
     expect(f.provider.sendSessionControlMessage).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'remote', type: 'cancel', targetDeviceId: 'sandbox-1' }));
   });
 
+  it('answerTrust carries the chosen trust mode to the host and refuses an unknown one', async () => {
+    const f = fixture(); onlineDesktop(f);
+    const received = vi.fn();
+    f.mirror.onTrustRequest(received);
+    const pending = f.mirror.createInProject(hostRef, {});
+    await vi.waitFor(() => expect(f.provider.sendCreateSessionRequest).toHaveBeenCalled());
+    const { requestId } = f.provider.sendCreateSessionRequest.mock.calls[0][0];
+    await f.fromHost('workspace-trust-request', { requestId, workspacePath: hostRef.projectId, workspaceName: 'repo' });
+    await vi.waitFor(() => expect(received).toHaveBeenCalled());
+
+    await expect(f.mirror.answerTrust(requestId, 'trust', 'run-anything' as never)).rejects.toThrow(/trust mode/i);
+    await f.mirror.answerTrust(requestId, 'trust', 'allow-edits-only');
+    const { payload } = await f.opened('workspace-trust-response');
+    expect(payload).toEqual({ requestId, decision: 'trust', choice: 'allow-edits-only' });
+    pending.catch(() => {});
+  });
+
   it('workspace-trust-request from the host reaches onTrustRequest listeners; answerTrust sends workspace-trust-response with the same requestId', async () => {
     const f = fixture(); onlineDesktop(f);
     const received = vi.fn();

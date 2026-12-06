@@ -215,6 +215,18 @@ describe('remote project trust requests', () => {
     expect(appStore.get(pendingRemoteTrustAtom)).toEqual([]);
   });
 
+  it('answering with a trust mode passes it to ai:answerRemoteTrust', async () => {
+    const { emit } = listenerWindow('remote-machines');
+    const stop = initRemoteProjectViewListeners();
+    emit('ai:remoteTrustRequest', trustRequest('trust-2'));
+
+    invoke.mockResolvedValueOnce(undefined);
+    await appStore.set(answerRemoteTrustAtom, 'trust-2', 'trust', 'allow-edits-only');
+    stop();
+
+    expect(invoke).toHaveBeenCalledWith('ai:answerRemoteTrust', 'trust-2', 'trust', 'allow-edits-only');
+  });
+
   it('installs the trust listener only in the remote machines window, subscribes once and unsubscribes on stop', () => {
     const main = listenerWindow(null);
     initRemoteProjectViewListeners()();

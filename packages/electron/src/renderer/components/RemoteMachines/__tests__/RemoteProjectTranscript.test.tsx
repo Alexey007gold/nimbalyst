@@ -382,7 +382,7 @@ describe('RemoteTrustDialog', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Trust and start' }));
     await waitFor(() => expect(dialogText()).toContain('/srv/api'));
-    expect(invoke).toHaveBeenCalledWith('ai:answerRemoteTrust', 't1', 'trust');
+    expect(invoke).toHaveBeenCalledWith('ai:answerRemoteTrust', 't1', 'trust', 'ask-every-time');
     expect(dialogText()).toContain('unknown-host');
 
     fireEvent.click(screen.getByRole('button', { name: 'Decline' }));

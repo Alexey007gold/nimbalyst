@@ -7,6 +7,7 @@ import {
   DEFAULT_PROJECT_TRUST_CHOICE,
   PROJECT_TRUST_CHOICE_DESCRIPTIONS,
   PROJECT_TRUST_CHOICE_LABELS,
+  PROJECT_TRUST_CHOICES,
   getProjectTrustChoice,
   persistProjectTrustChoice,
   type ProjectTrustChoice,
@@ -20,13 +21,6 @@ interface ProjectTrustToastProps {
   /** Callback when toast is dismissed without making a choice */
   onDismiss?: () => void;
 }
-
-const PROJECT_TRUST_CHOICES: ProjectTrustChoice[] = [
-  'agent-verified',
-  'allow-everything',
-  'allow-edits-only',
-  'ask-every-time',
-];
 
 /**
  * One-time dialog that appears when an untrusted project is opened.

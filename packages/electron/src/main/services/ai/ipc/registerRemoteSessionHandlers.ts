@@ -4,6 +4,7 @@ import {getAgentWorkflowService} from '../../AgentWorkflowService';
 import { getWorkspaceState, updateWorkspaceState } from '../../../utils/store';
 import { safeHandle } from '../../../utils/ipcRegistry';
 import { remoteSessions } from '../remoteSessions';
+import { isWorkspaceTrustChoice } from '@nimbalyst/collab-protocol';
 import type { RemoteProjectRef, RemoteTrustRequest } from '../../../../shared/remoteSessions';
 
 const WATCH_ID_PATTERN = /^[a-zA-Z0-9-]{1,100}$/;
@@ -157,9 +158,11 @@ export function registerRemoteSessionHandlers(): void {
     const validSessionId = parseSessionId(sessionId);
     return remoteSessions.respondToPrompt(validRef, validSessionId, parsePromptResponse(payload));
   });
-  safeHandle('ai:answerRemoteTrust', async (_event, requestId: unknown, decision: unknown) => {
+  safeHandle('ai:answerRemoteTrust', async (_event, requestId: unknown, decision: unknown, choice?: unknown) => {
     if (!isNonEmptyString(requestId)) throw new Error('A remote trust request ID is required.');
     if (decision !== 'trust' && decision !== 'decline') throw new Error('Answer the trust request with trust or decline.');
-    return remoteSessions.answerTrust(requestId, decision);
+    if (choice === undefined || choice === null) return remoteSessions.answerTrust(requestId, decision);
+    if (!isWorkspaceTrustChoice(choice)) throw new Error('Choose a valid trust mode for the folder.');
+    return remoteSessions.answerTrust(requestId, decision, choice);
   });
 }

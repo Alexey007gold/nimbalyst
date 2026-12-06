@@ -1,7 +1,7 @@
 import { atom } from 'jotai';
 import { atomFamily } from '../debug/atomFamilyRegistry';
 import type { DeviceInfo } from '@nimbalyst/runtime/sync/types';
-import type { HostDirectoryResult, HostProject } from '@nimbalyst/collab-protocol';
+import type { HostDirectoryResult, HostProject, WorkspaceTrustChoice } from '@nimbalyst/collab-protocol';
 import type { SessionMeta } from '@nimbalyst/runtime/ai/adapters/sessionStore';
 import type { RemoteProjectRef, RemoteTrustRequest } from '../../../shared/remoteSessions';
 
@@ -217,10 +217,11 @@ export const enqueueRemoteTrustAtom = atom(null, (_get, set, request: RemoteTrus
 
 export const answerRemoteTrustAtom = atom(
   null,
-  async (_get, set, requestId: string, decision: 'trust' | 'decline'): Promise<void> => {
+  async (_get, set, requestId: string, decision: 'trust' | 'decline', choice?: WorkspaceTrustChoice): Promise<void> => {
     const remove = () => set(pendingRemoteTrustAtom, (previous) => previous.filter((request) => request.requestId !== requestId));
     try {
-      await window.electronAPI.invoke('ai:answerRemoteTrust', requestId, decision);
+      if (choice) await window.electronAPI.invoke('ai:answerRemoteTrust', requestId, decision, choice);
+      else await window.electronAPI.invoke('ai:answerRemoteTrust', requestId, decision);
     } catch (error) {
       const message = remoteErrorText(error);
       if (!TRUST_NOT_PENDING.test(message)) throw new Error(message);

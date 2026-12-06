@@ -9,6 +9,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const handlers = new Map<string, (...args: any[]) => Promise<unknown>>();
 const retryBackendModulesAwaitingTrust = vi.fn(async () => {});
 const getPermissionMode = vi.fn();
+const permissionService = {
+  trustWorkspace: vi.fn(),
+  setPermissionMode: vi.fn(),
+  setAllowAllUsesClassifier: vi.fn(),
+  getPermissionMode,
+};
 
 vi.mock('electron', () => ({
   dialog: {},
@@ -18,11 +24,7 @@ vi.mock('@nimbalyst/runtime/ai/server', () => ({
   ClaudeCodeProvider: { applyPermissionChange: async () => {} },
 }));
 vi.mock('../../services/PermissionService', () => ({
-  getPermissionService: () => ({
-    trustWorkspace: vi.fn(),
-    setPermissionMode: vi.fn(),
-    getPermissionMode,
-  }),
+  getPermissionService: () => permissionService,
   resolveWorkspacePathForPermissions: async (p: string) => p,
 }));
 vi.mock('../../services/ClaudeSettingsManager', () => ({ ClaudeSettingsManager: {} }));
@@ -46,7 +48,7 @@ vi.mock('../../utils/dialogPaths', () => ({
   rememberDialogSelection: vi.fn(),
 }));
 
-import { registerPermissionHandlers } from '../PermissionHandlers';
+import { grantWorkspaceTrust, registerPermissionHandlers } from '../PermissionHandlers';
 
 describe('PermissionHandlers trust retries backend modules', () => {
   beforeEach(() => {
@@ -58,6 +60,31 @@ describe('PermissionHandlers trust retries backend modules', () => {
   it('permissions:trustWorkspace retries modules awaiting trust', async () => {
     await handlers.get('permissions:trustWorkspace')!({}, '/ws/a');
     expect(retryBackendModulesAwaitingTrust).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['agent-verified', 'bypass-all', true],
+    ['allow-everything', 'bypass-all', false],
+    ['allow-edits-only', 'allow-all', false],
+    ['ask-every-time', 'ask', false],
+  ] as const)('grantWorkspaceTrust(%s) stores mode %s with classifier %s', async (choice, mode, classifier) => {
+    permissionService.trustWorkspace.mockClear();
+    permissionService.setAllowAllUsesClassifier.mockClear();
+
+    await grantWorkspaceTrust('/ws/a', choice);
+
+    expect(permissionService.trustWorkspace).toHaveBeenCalledWith('/ws/a', mode);
+    expect(permissionService.setAllowAllUsesClassifier).toHaveBeenCalledWith('/ws/a', classifier);
+  });
+
+  it('grantWorkspaceTrust without a choice keeps the default mode and leaves the classifier flag alone', async () => {
+    permissionService.trustWorkspace.mockClear();
+    permissionService.setAllowAllUsesClassifier.mockClear();
+
+    await grantWorkspaceTrust('/ws/a');
+
+    expect(permissionService.trustWorkspace).toHaveBeenCalledWith('/ws/a');
+    expect(permissionService.setAllowAllUsesClassifier).not.toHaveBeenCalled();
   });
 
   it('permissions:setPermissionMode retries only when the workspace ends up trusted', async () => {

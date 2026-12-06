@@ -11,10 +11,12 @@ import { isSessionConnectionRefused } from '@nimbalyst/runtime/sync/SyncedSessio
 import type { EncryptedAttachment, RemoteTurnOptions, SessionControlMessage } from '@nimbalyst/runtime/sync/types';
 import {
   HOST_DIRECTORY_ENTRY_CAP,
+  isWorkspaceTrustChoice,
   WORKSPACE_TRUST_TIMEOUT_MS,
   type HostDirectoryEntry,
   type HostDirectoryResult,
   type HostProject,
+  type WorkspaceTrustChoice,
 } from '@nimbalyst/collab-protocol';
 import { createEncryptedControlChannel, type EncryptedControlChannel } from './encryptedControlChannel';
 import { getControlChannelKey } from '../sync/controlChannelKey';
@@ -726,10 +728,11 @@ export class RemoteSessionMirror {
     this.trustListeners.add(listener);
     return () => { this.trustListeners.delete(listener); };
   }
-  async answerTrust(requestId: string, decision: 'trust' | 'decline'): Promise<void> {
+  async answerTrust(requestId: string, decision: 'trust' | 'decline', choice?: WorkspaceTrustChoice): Promise<void> {
     const request = this.trustRequests.get(requestId);
     if (!request) throw new Error(TRUST_NOT_PENDING_ERROR);
     if (decision !== 'trust' && decision !== 'decline') throw new Error('Answer the trust request with trust or decline.');
+    if (choice !== undefined && !isWorkspaceTrustChoice(choice)) throw new Error('Choose a valid trust mode for the folder.');
     const provider = this.provider;
     if (!provider) throw new Error('Session sync is not connected.');
     this.trustRequests.delete(requestId);
@@ -738,7 +741,7 @@ export class RemoteSessionMirror {
       await this.controlChannel(provider).send({
         sessionId, type: 'workspace-trust-response', targetDeviceId: request.hostDeviceId,
         sentByDeviceId: provider.getLocalDeviceInfo?.()?.deviceId, sentBy: 'desktop', timestamp: Date.now(),
-        payload: { requestId, decision },
+        payload: decision === 'trust' && choice ? { requestId, decision, choice } : { requestId, decision },
       });
     } catch (error) {
       if (this.pendingCreates.has(requestId) && provider === this.provider) this.trustRequests.set(requestId, request);

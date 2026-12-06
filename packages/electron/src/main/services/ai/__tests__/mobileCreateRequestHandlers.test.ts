@@ -198,7 +198,7 @@ describe('mobile create-session request handling', () => {
     await answerTrust('untrusted-folder', 'trust');
     await handling;
     expect(mocks.grantWorkspaceTrust).toHaveBeenCalledTimes(1);
-    expect(mocks.grantWorkspaceTrust).toHaveBeenCalledWith('/workspace');
+    expect(mocks.grantWorkspaceTrust).toHaveBeenCalledWith('/workspace', undefined);
     expect(mocks.grantWorkspaceTrust.mock.invocationCallOrder[0]).toBeLessThan(mocks.createSession.mock.invocationCallOrder[0]);
     expect(mocks.createSession).toHaveBeenCalledTimes(1);
     expect(provider.sendCreateSessionResponse).toHaveBeenCalledWith({ requestId: 'untrusted-folder', success: true, sessionId: 'session-1' });

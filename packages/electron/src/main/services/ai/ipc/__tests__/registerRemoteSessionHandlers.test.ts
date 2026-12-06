@@ -226,6 +226,15 @@ describe('remote machine controller IPC validation', () => {
     expect(mirror.answerTrust).toHaveBeenNthCalledWith(2, 'req-2', 'decline');
   });
 
+  it('ai:answerRemoteTrust forwards a trust mode and rejects an unknown one', async () => {
+    mirror.answerTrust.mockResolvedValue(undefined);
+    await call('ai:answerRemoteTrust', 'req-1', 'trust', 'allow-edits-only');
+    expect(mirror.answerTrust).toHaveBeenCalledWith('req-1', 'trust', 'allow-edits-only');
+    mirror.answerTrust.mockClear();
+    await expect(call('ai:answerRemoteTrust', 'req-1', 'trust', 'run-anything')).rejects.toThrow(/trust mode/i);
+    expect(mirror.answerTrust).not.toHaveBeenCalled();
+  });
+
   it('ai:answerRemoteTrust rejects a decision other than trust or decline', async () => {
     for (const bad of ['approve', 'TRUST', '', undefined, true]) {
       await expect(call('ai:answerRemoteTrust', 'req-1', bad)).rejects.toThrow(/trust or decline/i);
