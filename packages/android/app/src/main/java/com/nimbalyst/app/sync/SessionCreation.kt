@@ -109,7 +109,7 @@ internal class SessionCreationTracker(
     private val onReady: suspend (requestId: String, sessionId: String) -> Unit,
     private val timeoutMs: Long = TIMEOUT_MS,
 ) {
-    private class Pending(val timeout: Job, var sessionId: String? = null, var arrival: Job? = null)
+    private class Pending(var timeout: Job, val host: String?, var sessionId: String? = null, var arrival: Job? = null)
 
     private val lock = Any()
     private val pending = ConcurrentHashMap<String, Pending>()
@@ -120,17 +120,28 @@ internal class SessionCreationTracker(
     val pendingIds: StateFlow<Set<String>> = _pendingIds.asStateFlow()
     val completions: SharedFlow<SessionCreationOutcome> = _completions.asSharedFlow()
 
-    fun register(requestId: String) {
-        val timeout = scope.launch {
-            delay(timeoutMs)
-            finish(
-                requestId,
-                failure = "The desktop did not confirm session creation. It may still appear; " +
-                    "check the session list before trying again."
-            )
-        }
-        pending[requestId] = Pending(timeout)
+    fun register(requestId: String, hostDeviceId: String? = null) {
+        pending[requestId] = Pending(startTimeout(requestId, timeoutMs), hostDeviceId)
         publishPending()
+    }
+
+    fun host(requestId: String): String? = pending[requestId]?.host
+
+    fun extend(requestId: String, newTimeoutMs: Long) {
+        val request = pending[requestId] ?: return
+        synchronized(request) {
+            request.timeout.cancel()
+            request.timeout = startTimeout(requestId, newTimeoutMs)
+        }
+    }
+
+    private fun startTimeout(requestId: String, ms: Long): Job = scope.launch {
+        delay(ms)
+        finish(
+            requestId,
+            failure = "The desktop did not confirm session creation. It may still appear; " +
+                "check the session list before trying again."
+        )
     }
 
     /** Ignores responses to other devices' requests and duplicate acknowledgements. */

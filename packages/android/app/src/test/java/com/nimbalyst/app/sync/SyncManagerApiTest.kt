@@ -159,6 +159,37 @@ class SyncManagerApiTest {
     }
 
     @Test
+    fun `a trust request for a pending create is acked to the host, raises the prompt and keeps the create waiting`() = runBlocking<Unit> {
+        deliver("devicesList") { add("devices", JsonArray().apply { add(device("mac")) }) }
+        val requestId = manager.createSession(SessionCreationOptions(projectId = "/p")).getOrThrow()
+
+        deliver("sessionControlBroadcast") {
+            add("message", JsonObject().apply {
+                addProperty("sessionId", requestId)
+                addProperty("messageType", "workspace-trust-request")
+                add("payload", SealedControl.seal(crypto, JsonObject().apply {
+                    addProperty("requestId", requestId)
+                    addProperty("workspacePath", "C:\\Users\\me\\app")
+                    addProperty("workspaceName", "app")
+                }))
+                addProperty("timestamp", 9L)
+                addProperty("sentBy", "desktop")
+                addProperty("sentByDeviceId", "mac")
+            })
+        }
+
+        withTimeout(5_000) { while (manager.workspaceTrust.pending.value == null || sent("sessionControl").isEmpty()) delay(10) }
+        val prompt = manager.workspaceTrust.pending.value!!
+        assertEquals(requestId, prompt.requestId)
+        assertEquals("app", prompt.workspaceName)
+        val ack = sent("sessionControl").single().getAsJsonObject("message")
+        assertEquals("workspace-trust-ack", ack.get("messageType").asString)
+        assertEquals("mac", ack.get("targetDeviceId").asString)
+        assertEquals(requestId, SealedControl.open(crypto, ack.getAsJsonObject("payload"))!!.get("requestId").asString)
+        assertTrue(requestId in manager.pendingSessionCreations.value)
+    }
+
+    @Test
     fun `a create request carries the chosen effort and thinking mode, and omits them when unset`() = runBlocking<Unit> {
         deliver("devicesList") { add("devices", JsonArray().apply { add(device("mac")) }) }
 

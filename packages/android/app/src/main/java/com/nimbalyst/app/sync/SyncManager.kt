@@ -101,6 +101,10 @@ class SyncManager internal constructor(
         controlBus, { crypto }, { presence.deviceId }, { _connectedDevices.value },
         repository::latestSessionIdForHost, commands::sendAddressed,
     )
+    internal val workspaceTrust = WorkspaceTrustController(
+        scope, controlBus, creations.completions, { crypto }, { presence.deviceId },
+        creations::host, creations::extend, repository::latestSessionIdForHost, commands::sendAddressed,
+    )
     private val indexHandler = IndexMessageHandler(
         repository, decoder, gson, { crypto }, _state, _connectedDevices,
         settings, indexRequests, creations, commands, signals, errors, controlBus,
@@ -460,7 +464,7 @@ class SyncManager internal constructor(
             val json = buildCreateSessionRequest(
                 options, requestId, crypto, _connectedDevices.value, gson, System.currentTimeMillis()
             )
-            creations.register(requestId)
+            creations.register(requestId, ExecutionHosts.creationTarget(_connectedDevices.value, options.targetDeviceId)?.deviceId)
             options.initialDraft?.let { creationDrafts[requestId] = it }
             if (!indexClient.sendRaw(json)) {
                 creations.fail(requestId, "Failed to send create session request.")
