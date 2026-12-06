@@ -205,6 +205,7 @@ interface AppStoreSchema {
   osNotificationsEnabled?: boolean;
   // Release channel
   releaseChannel?: ReleaseChannel;
+  autoUpdatesEnabled?: boolean;
   // Shared fallback for native file/folder dialogs outside workspace context.
   lastDialogDirectory?: string;
   // Organization the org-management window falls back to when opened without an
@@ -2211,6 +2212,14 @@ export function getReleaseChannel(): ReleaseChannel {
 
 export function setReleaseChannel(channel: ReleaseChannel): void {
   getAppStore().set('releaseChannel', channel);
+}
+
+export function getAutoUpdatesEnabled(): boolean {
+  return getAppStore().get('autoUpdatesEnabled') ?? true;
+}
+
+export function setAutoUpdatesEnabled(enabled: boolean): void {
+  getAppStore().set('autoUpdatesEnabled', enabled);
 }
 
 // User Onboarding
