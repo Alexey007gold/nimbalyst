@@ -133,6 +133,29 @@ describe('RemoteMachinesApp', () => {
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('ai:remoteProjectSessions', { hostDeviceId: 'pc', projectId: 'C:\\Users\\me\\Game Engine' }));
   });
 
+  it('reloads the project list once when a machine is chosen and again on "Change project" and "Back to projects"', async () => {
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'ai:remoteMachines') return machines;
+      if (channel === 'ai:remoteHostProjects') return projects;
+      return { requestId: 'r', path: null, parent: null, roots: ['C:\\'], entries: [], truncated: false };
+    });
+    const projectLoads = () => invoke.mock.calls.filter(([channel]) => channel === 'ai:remoteHostProjects').length;
+    const { view } = mount();
+    await chooseMachine(view, 'pc');
+    await view.findByText('Game Engine');
+    expect(projectLoads()).toBe(1);
+
+    fireEvent.click(view.getByText('Game Engine'));
+    fireEvent.click(await view.findByText('Change project'));
+    await view.findByText('Browse folders');
+    await waitFor(() => expect(projectLoads()).toBe(2));
+
+    fireEvent.click(view.getByText('Browse folders'));
+    fireEvent.click(await view.findByText('Back to projects'));
+    await view.findByText('Browse folders');
+    await waitFor(() => expect(projectLoads()).toBe(3));
+  });
+
   it('shows the rejection text when the host does not answer the project request', async () => {
     invoke.mockImplementation(async (channel: string) => {
       if (channel === 'ai:remoteMachines') return machines;
