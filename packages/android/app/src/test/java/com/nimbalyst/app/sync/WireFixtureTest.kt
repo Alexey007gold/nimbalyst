@@ -39,6 +39,7 @@ class WireFixtureTest {
         "createWorktreeRequest.json" to CreateWorktreeRequestMessage::class.java,
         "createWorktreeResponseBroadcast.json" to CreateWorktreeResponseBroadcast::class.java,
         "sessionControl.mobile.json" to SessionControlMessage::class.java,
+        "sessionControlBroadcast.desktop.json" to SessionControlBroadcast::class.java,
         "indexBroadcast.server.json" to IndexBroadcast::class.java,
         "indexPageRequest.json" to IndexPageRequest::class.java,
         "indexPageResponse.runtime.json" to IndexPageResponse::class.java,
@@ -143,7 +144,6 @@ class WireFixtureTest {
             "personalStatePageResponse.json" to "personal-state lanes are not ported",
             "fileIndexBroadcast.json" to "file metadata syncs through the documents lane",
             "fileIndexDeleteBroadcast.json" to "file metadata syncs through the documents lane",
-            "sessionControlBroadcast.desktop.json" to "Android does not act on desktop session controls",
             // Desktop-only legs of messages Android does use.
             "settingsSync.desktop.json" to "desktop publishes settings; Android consumes the broadcast",
             "createSessionResponse.json" to "desktop's leg; Android consumes the broadcast",

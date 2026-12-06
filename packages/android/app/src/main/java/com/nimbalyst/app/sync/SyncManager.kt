@@ -96,9 +96,10 @@ class SyncManager internal constructor(
         lookup = ::requestSessionIndexLookup,
         onReady = { requestId, sessionId -> creationDrafts.remove(requestId)?.let { updateDraftInput(sessionId, it) } }
     )
+    private val controlBus = SessionControlBus()
     private val indexHandler = IndexMessageHandler(
         repository, decoder, gson, { crypto }, _state, _connectedDevices,
-        settings, indexRequests, creations, commands, signals, errors,
+        settings, indexRequests, creations, commands, signals, errors, controlBus,
         onPong = requests::deliveryConfirmed,
         onSnapshotApplied = requests::reconnect,
     ) { replication }
@@ -131,6 +132,7 @@ class SyncManager internal constructor(
     /** OK, degraded after 3 failed refreshes (banner), signed out after 5 (show login). */
     val authHealth: StateFlow<AuthHealth> = auth.health
     val executionTransitions: SharedFlow<SessionExecutionTransition> = signals.transitions
+    internal val sessionControlMessages: SharedFlow<SessionControlPayload> = controlBus.messages
     val pendingSessionCreations: StateFlow<Set<String>> = creations.pendingIds
     val sessionCreationCompletions: SharedFlow<SessionCreationOutcome> = creations.completions
     val indexCoverage: StateFlow<IndexCoverage> = _indexCoverage.asStateFlow()

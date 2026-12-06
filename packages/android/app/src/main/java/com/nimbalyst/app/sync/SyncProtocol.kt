@@ -396,6 +396,12 @@ data class LiveSessionContext(
     val at: Long,
 )
 
+data class SessionControlBroadcast(
+    val type: String,
+    val message: SessionControlPayload? = null,
+    val fromConnectionId: String? = null,
+)
+
 data class SessionContextBroadcast(
     val type: String,
     val update: LiveSessionContext,

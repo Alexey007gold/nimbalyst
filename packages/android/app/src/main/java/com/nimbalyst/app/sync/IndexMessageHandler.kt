@@ -28,6 +28,7 @@ internal class IndexMessageHandler(
     private val commands: SessionCommands,
     private val signals: ExecutionSignals,
     private val errors: SyncErrors,
+    private val controlBus: SessionControlBus,
     /** The room answered our `ping`: everything sent before it arrived. */
     private val onPong: () -> Unit = {},
     /** A legacy full index was applied; parked writes may now replay from current rows. */
@@ -93,6 +94,7 @@ internal class IndexMessageHandler(
             "createSessionResponseBroadcast" -> handleCreateSessionResponse(message)
             "createWorktreeResponseBroadcast" -> parse<CreateWorktreeResponseBroadcast>(message)
                 ?.let { commands.receiveWorktreeResponse(it.response) }
+            "sessionControlBroadcast" -> parse<SessionControlBroadcast>(message)?.message?.let(controlBus::publish)
             "settingsSyncBroadcast" -> handleSettingsSyncBroadcast(message)
             "sessionContextBroadcast" -> parse<SessionContextBroadcast>(message)?.let { broadcast ->
                 crypto()?.let { liveContext.apply(broadcast.update, it) }
