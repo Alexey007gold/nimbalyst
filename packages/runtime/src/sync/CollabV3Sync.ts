@@ -143,6 +143,7 @@ import { filterSessionsForPersonalSync } from './types';
 import type { FleetActivitySnapshot, PushRejectionCause } from '@nimbalyst/collab-protocol';
 import type { SyncedReadReceipt } from '../readReceipts/readReceipts';
 import { aesGcmEncrypt, PROJECT_ID_FIXED_IV } from './aesGcm';
+import { decryptCreateRequestFields, type CreateRequestDiagnostics } from './createRequestFields';
 
 /**
  * `readyState` values, spelled out rather than read off the global
@@ -1026,6 +1027,16 @@ export function createCollabV3Sync(config: SyncConfig): SyncProvider {
   const indexChanges = createIndexChangeSubscriptions(sessionIndexCache, () => personalSyncWriteGate.snapshot().state === 'verified');
   const { listeners: indexChangeListeners, hierarchyListeners: indexHierarchyListeners } = indexChanges;
   const hierarchySnapshots = createHierarchySnapshotDispatch(() => indexConnected && personalSyncWriteGate.snapshot().state === 'verified');
+
+  const providerInstanceId = crypto.randomUUID().slice(0, 8);
+  const providerCreatedAt = Date.now();
+  const createRequestDiagnostics = (label: string, requestId: string): CreateRequestDiagnostics => ({
+    label,
+    requestId,
+    providerId: providerInstanceId,
+    providerAgeMs: () => Date.now() - providerCreatedAt,
+    log: (message, details) => console.error(message, details),
+  });
 
   // Listeners for session creation requests (from mobile)
   const createSessionRequestListeners = new Set<(request: CreateSessionRequest) => void>();
@@ -2381,28 +2392,11 @@ export function createCollabV3Sync(config: SyncConfig): SyncProvider {
             // exists by then -- so a disconnect mid-decrypt looks, from the
             // listener's side, like a claim it still holds.
             const receiptGeneration = indexConnectionGeneration;
-            // Decrypt projectId - required for encrypted wire protocol
-            let projectId: string;
-            if (message.request.encryptedProjectId && message.request.projectIdIv && config.encryptionKey) {
-              try {
-                projectId = await decryptProjectId(message.request.encryptedProjectId, message.request.projectIdIv, config.encryptionKey);
-              } catch (err) {
-                console.error('[CollabV3] Failed to decrypt projectId in create request:', err);
-                projectId = 'unknown';
-              }
-            } else {
-              projectId = 'unknown';
-            }
-
-            // Decrypt the initial prompt if present
-            let initialPrompt: string | undefined;
-            if (message.request.encryptedInitialPrompt && message.request.initialPromptIv && config.encryptionKey) {
-              try {
-                initialPrompt = await decrypt(message.request.encryptedInitialPrompt, message.request.initialPromptIv, config.encryptionKey);
-              } catch (err) {
-                console.error('[CollabV3] Failed to decrypt initial prompt:', err);
-              }
-            }
+            const { projectId, initialPrompt } = await decryptCreateRequestFields(
+              message.request,
+              config.encryptionKey,
+              createRequestDiagnostics('create request', message.request.requestId),
+            );
 
             const decryptedRequest: CreateSessionRequest = {
               requestId: message.request.requestId,
@@ -2532,17 +2526,11 @@ export function createCollabV3Sync(config: SyncConfig): SyncProvider {
             // Another device (mobile) requested worktree creation
             const ourDeviceId = localDeviceId();
             if (message.targetDeviceId && message.targetDeviceId !== ourDeviceId) break;
-            let projectId: string;
-            if (message.request.encryptedProjectId && message.request.projectIdIv && config.encryptionKey) {
-              try {
-                projectId = await decryptProjectId(message.request.encryptedProjectId, message.request.projectIdIv, config.encryptionKey);
-              } catch (err) {
-                console.error('[CollabV3] Failed to decrypt projectId in worktree request:', err);
-                projectId = 'unknown';
-              }
-            } else {
-              projectId = 'unknown';
-            }
+            const { projectId } = await decryptCreateRequestFields(
+              message.request,
+              config.encryptionKey,
+              createRequestDiagnostics('worktree request', message.request.requestId),
+            );
 
             const decryptedRequest: CreateWorktreeRequest = {
               requestId: message.request.requestId,

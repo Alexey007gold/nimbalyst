@@ -22,6 +22,7 @@ import { getControlChannelKey } from '../sync/controlChannelKey';
 type IndexEntry = NonNullable<Awaited<ReturnType<NonNullable<SyncProvider['fetchIndex']>>>>['sessions'][number];
 import type { RemoteProjectRef, RemoteSessionSnapshot, RemoteTrustRequest } from '../../../shared/remoteSessions';
 import { aesGcmDecrypt } from '@nimbalyst/runtime/sync/aesGcm';
+import { keyFingerprint } from '@nimbalyst/runtime/sync/keyFingerprint';
 export type { RemoteProjectRef, RemoteSessionSnapshot, RemoteTrustRequest } from '../../../shared/remoteSessions';
 
 export type CatalogCarrier = 'per-request' | 'host-owned';
@@ -637,6 +638,9 @@ export class RemoteSessionMirror {
     if (!provider || !this.projectHostOnline(host) || !provider.sendCreateSessionRequest || !provider.onCreateSessionResponse) throw new Error('The selected machine is offline.');
     const channel = this.controlChannel(provider);
     const requestId = randomUUID();
+    logger.main.info('[RemoteSessionMirror] Sending create session request', {
+      requestId, hostDeviceId: host, keyFingerprint: await keyFingerprint(this.encryptionKey),
+    });
     return new Promise<string>((resolve, reject) => {
       let settled = false;
       let timer: ReturnType<typeof setTimeout> | undefined;

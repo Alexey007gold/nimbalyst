@@ -6,11 +6,16 @@ import { encryptRemoteAttachments } from './remoteAttachments';
 import { RemoteSessionMirror } from './RemoteSessionMirror';
 import type { SyncProvider } from '@nimbalyst/runtime/sync/types';
 import { setControlChannelKey } from '../sync/controlChannelKey';
+import { keyFingerprint } from '@nimbalyst/runtime/sync/keyFingerprint';
+import { logger } from '../../utils/logger';
 
 class ControlKeyedRemoteSessionMirror extends RemoteSessionMirror {
   override setProvider(provider: SyncProvider | null, encryptionKey: CryptoKey | null = null): void {
     setControlChannelKey(provider ? encryptionKey : null);
     super.setProvider(provider, encryptionKey);
+    void keyFingerprint(provider ? encryptionKey : null).then(fingerprint => {
+      logger.main.info('[RemoteSessions] Sync provider set', { hasProvider: provider !== null, keyFingerprint: fingerprint });
+    });
   }
 }
 
