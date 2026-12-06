@@ -178,8 +178,8 @@ class SyncManagerApiTest {
             })
         }
 
-        withTimeout(5_000) { while (manager.workspaceTrust.pending.value == null || sent("sessionControl").isEmpty()) delay(10) }
-        val prompt = manager.workspaceTrust.pending.value!!
+        withTimeout(5_000) { while (manager.hostControl.trust.pending.value == null || sent("sessionControl").isEmpty()) delay(10) }
+        val prompt = manager.hostControl.trust.pending.value!!
         assertEquals(requestId, prompt.requestId)
         assertEquals("app", prompt.workspaceName)
         val ack = sent("sessionControl").single().getAsJsonObject("message")
@@ -224,7 +224,7 @@ class SyncManagerApiTest {
     @Test
     fun `a session control broadcast from another device reaches the control messages flow`() = runBlocking<Unit> {
         val received = mutableListOf<SessionControlPayload>()
-        val collector = launch(Dispatchers.Unconfined) { manager.sessionControlMessages.collect { received += it } }
+        val collector = launch(Dispatchers.Unconfined) { manager.hostControl.bus.messages.collect { received += it } }
 
         deliver("sessionControlBroadcast") {
             add("message", JsonObject().apply {
@@ -251,7 +251,7 @@ class SyncManagerApiTest {
     @Test
     fun `a malformed session control broadcast publishes nothing`() = runBlocking<Unit> {
         val received = mutableListOf<SessionControlPayload>()
-        val collector = launch(Dispatchers.Unconfined) { manager.sessionControlMessages.collect { received += it } }
+        val collector = launch(Dispatchers.Unconfined) { manager.hostControl.bus.messages.collect { received += it } }
 
         deliver("sessionControlBroadcast") { addProperty("fromConnectionId", "conn-1") }
         deliver("sessionControlBroadcast") { addProperty("message", "not an object") }
@@ -263,7 +263,7 @@ class SyncManagerApiTest {
     @Test
     fun `a host catalog request goes out sealed and addressed to the host, and the host's broadcast answers it`() = runBlocking<Unit> {
         deliver("devicesList") { add("devices", JsonArray().apply { add(device("mac")) }) }
-        val projects = async(Dispatchers.Unconfined) { manager.hostCatalog.hostProjects("mac") }
+        val projects = async(Dispatchers.Unconfined) { manager.hostControl.catalog.hostProjects("mac") }
 
         withTimeout(5_000) { while (sent("sessionControl").isEmpty()) delay(10) }
         val request = sent("sessionControl").single().getAsJsonObject("message")

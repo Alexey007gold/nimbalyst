@@ -1,0 +1,13 @@
+{
+  "messageType": "host-directory-request",
+  "plaintext": {
+    "requestId": "req-dir-0",
+    "path": null,
+    "includeHidden": false
+  },
+  "envelope": {
+    "v": 1,
+    "requestId": "req-dir-0",
+    "sealed": "CAgICAgICAgICAgIPx4/glp69RLR/sS5vLpw19EYZFw9KeBLVcOUIWKGgB2ann39rRo8YOZUmso9ojbx2WASOBhfgw2csjbkQz9euBFnnB9hHEgljVN6"
+  }
+}

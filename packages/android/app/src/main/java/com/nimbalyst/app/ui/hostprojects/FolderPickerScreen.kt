@@ -1,5 +1,6 @@
 package com.nimbalyst.app.ui.hostprojects
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -65,7 +66,7 @@ fun FolderPickerFlow(
     val app = context.applicationContext as NimbalystApplication
     val scope = rememberCoroutineScope()
     val model = remember(hostDeviceId) {
-        FolderPickerModel(scope) { path, hidden -> app.syncManager.hostCatalog.hostDirectory(hostDeviceId, path, hidden) }
+        FolderPickerModel(scope) { path, hidden -> app.syncManager.hostControl.catalog.hostDirectory(hostDeviceId, path, hidden) }
     }
     val state by model.state.collectAsState()
     LaunchedEffect(model) { model.open(null) }
@@ -91,6 +92,8 @@ fun FolderPickerFlow(
         pendingFolder = null
         onClose()
     }
+
+    BackHandler { if (state.path != null) model.up() else onClose() }
 
     Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         TopAppBar(
@@ -151,6 +154,16 @@ fun FolderPickerFlow(
                     }
                     if (state.path == null) {
                         items(state.roots, key = { "root:$it" }) { root -> FolderRow(root, onClick = { model.open(root) }) }
+                        if (state.roots.isEmpty() && !state.loading && state.failure == null) {
+                            item(key = "no-roots") {
+                                Text(
+                                    stringResource(R.string.folder_picker_empty),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(16.dp)
+                                )
+                            }
+                        }
                     } else {
                         items(state.entries, key = { "dir:${it.path}" }) { entry -> FolderRow(entry.name, onClick = { model.open(entry.path) }) }
                         if (state.entries.isEmpty() && !state.loading) {

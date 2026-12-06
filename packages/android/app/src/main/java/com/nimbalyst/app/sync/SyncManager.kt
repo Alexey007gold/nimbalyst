@@ -96,18 +96,10 @@ class SyncManager internal constructor(
         lookup = ::requestSessionIndexLookup,
         onReady = { requestId, sessionId -> creationDrafts.remove(requestId)?.let { updateDraftInput(sessionId, it) } }
     )
-    private val controlBus = SessionControlBus()
-    internal val hostCatalog = HostCatalogClient(
-        controlBus, { crypto }, { presence.deviceId }, { _connectedDevices.value },
-        repository::latestSessionIdForHost, commands::sendAddressed,
-    )
-    internal val workspaceTrust = WorkspaceTrustController(
-        scope, controlBus, creations.completions, { crypto }, { presence.deviceId },
-        creations::host, creations::extend, repository::latestSessionIdForHost, commands::sendAddressed,
-    )
+    internal val hostControl = HostControl(scope, repository, commands, creations, { crypto }, { presence.deviceId }, { _connectedDevices.value })
     private val indexHandler = IndexMessageHandler(
         repository, decoder, gson, { crypto }, _state, _connectedDevices,
-        settings, indexRequests, creations, commands, signals, errors, controlBus,
+        settings, indexRequests, creations, commands, signals, errors, hostControl.bus,
         onPong = requests::deliveryConfirmed,
         onSnapshotApplied = requests::reconnect,
     ) { replication }
@@ -122,7 +114,6 @@ class SyncManager internal constructor(
     private val creationDrafts = ConcurrentHashMap<String, String>()
     private val indexIngestion = SyncIngestionQueue(scope, "index", ::reportIngestionFailure)
     private val sessionIngestion = SyncIngestionQueue(scope, "session", ::reportIngestionFailure)
-
 
     // Marketing screenshot capture (debug builds only). When on, every network
     // entry point is inert and the connection state is frozen at "desktop
@@ -140,7 +131,6 @@ class SyncManager internal constructor(
     /** OK, degraded after 3 failed refreshes (banner), signed out after 5 (show login). */
     val authHealth: StateFlow<AuthHealth> = auth.health
     val executionTransitions: SharedFlow<SessionExecutionTransition> = signals.transitions
-    internal val sessionControlMessages: SharedFlow<SessionControlPayload> = controlBus.messages
     val pendingSessionCreations: StateFlow<Set<String>> = creations.pendingIds
     val sessionCreationCompletions: SharedFlow<SessionCreationOutcome> = creations.completions
     val indexCoverage: StateFlow<IndexCoverage> = _indexCoverage.asStateFlow()

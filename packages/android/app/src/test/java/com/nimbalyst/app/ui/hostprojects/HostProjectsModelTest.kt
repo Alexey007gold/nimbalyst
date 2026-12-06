@@ -1,5 +1,6 @@
 package com.nimbalyst.app.ui.hostprojects
 
+import com.nimbalyst.app.data.ProjectEntity
 import com.nimbalyst.app.data.SessionEntity
 import com.nimbalyst.app.sync.HostProject
 import kotlinx.coroutines.CompletableDeferred
@@ -96,21 +97,48 @@ class HostProjectsModelTest {
     }
 
     @Test
-    fun `sessions without a host stamp feed only the other-or-older project ids`() = runTest(UnconfinedTestDispatcher()) {
-        val f = fixture { Result.success(listOf(project("/a", "a"))) }
+    fun `the derived list shows while the host has not answered yet`() = runTest(UnconfinedTestDispatcher()) {
+        val pending = CompletableDeferred<Result<List<HostProject>>>()
+        val f = fixture { pending.await() }
+        f.catalog = HostLocalCatalog(listOf(session("s1", "/work/alpha", "mac", updatedAt = 10)), emptyMap())
+        f.model.load("mac")
+
+        assertTrue(f.model.state.value.loading)
+        assertEquals(listOf("alpha"), f.model.state.value.items.map { it.name })
+        assertTrue(f.model.state.value.items.none { it.fromHost })
+        pending.complete(Result.success(listOf(project("/work/alpha", "alpha"))))
+        assertTrue(f.model.state.value.items.single().fromHost)
+    }
+
+    @Test
+    fun `an online list also keeps projects the host did not list but has stamped sessions in`() = runTest(UnconfinedTestDispatcher()) {
+        val f = fixture { Result.success(listOf(project("/a", "a", 5))) }
         f.catalog = HostLocalCatalog(
-            sessions = listOf(
-                session("s1", "/legacy", null),
-                session("s2", "/legacy", null),
-                session("s3", "/older", null),
-                session("s4", "/a", "mac"),
-            ),
+            sessions = listOf(session("s1", "/a", "mac", updatedAt = 1), session("s2", "/extra", "mac", updatedAt = 50)),
             projectNames = emptyMap(),
         )
         f.model.load("mac")
 
-        assertEquals(listOf("/legacy", "/older"), f.model.state.value.unattributedProjectIds)
-        assertEquals(listOf("a"), f.model.state.value.items.map { it.name })
+        assertEquals(listOf("extra", "a"), f.model.state.value.items.map { it.name })
+        assertEquals(listOf(false, true), f.model.state.value.items.map { it.fromHost })
+    }
+
+    @Test
+    fun `projects the host does not claim stay listed, unless only other computers use them`() {
+        fun entity(id: String) = ProjectEntity(id = id, name = id.trimStart('/'))
+        val sessions = listOf(
+            session("s1", "/legacy", null),
+            session("s2", "/only-pc", "pc"),
+            session("s3", "/a", "mac"),
+            session("s4", "/both", "pc"),
+            session("s5", "/both", null),
+        )
+        val all = listOf(entity("/a"), entity("/legacy"), entity("/only-pc"), entity("/files-only"), entity("/both"))
+        val claimed = hostProjectRows("mac", listOf(HostProjectItem("/a", "a", false, null, true)), sessions).map { it.project }
+
+        val other = otherProjectRows("mac", all, claimed, sessions)
+
+        assertEquals(listOf("/legacy", "/files-only", "/both"), other.map { it.id })
     }
 
     @Test
@@ -160,9 +188,34 @@ class HostProjectsModelTest {
 
         val rows = hostProjectRows("pc", listOf(withActivity, withoutActivity), sessions)
 
-        assertEquals(listOf("c:/Users/me/app/", "/Users/me/notes"), rows.map { it.id })
-        assertEquals(listOf("app", "notes"), rows.map { it.name })
-        assertEquals(listOf(2, 0), rows.map { it.sessionCount })
-        assertEquals(listOf<Long?>(40, null), rows.map { it.lastUpdatedAt })
+        assertEquals(listOf("c:/Users/me/app/", "/Users/me/notes"), rows.map { it.project.id })
+        assertEquals(listOf("app", "notes"), rows.map { it.project.name })
+        assertEquals(listOf(2, 0), rows.map { it.project.sessionCount })
+        assertEquals(listOf<Long?>(40, null), rows.map { it.project.lastUpdatedAt })
+        assertEquals(listOf(true, false), rows.map { it.isOpen })
+    }
+
+    @Test
+    fun `one folder the host lists under two spellings is one row`() {
+        val sessions = listOf(session("s1", "c:/Users/me/app/", "pc", updatedAt = 5))
+        val items = listOf(
+            HostProjectItem("C:\\Users\\me\\app", "app", isOpen = false, lastActivityAt = 9, fromHost = true),
+            HostProjectItem("c:\\Users\\me\\app", "app", isOpen = true, lastActivityAt = 3, fromHost = true),
+        )
+
+        val rows = hostProjectRows("pc", items, sessions)
+
+        assertEquals(1, rows.size)
+        assertTrue(rows.single().isOpen)
+    }
+
+    @Test
+    fun `a project's sessions include every spelling of its folder on any computer`() {
+        val sessions = listOf(
+            session("s1", "C:\\Users\\me\\app", "pc"),
+            session("s2", "c:/Users/me/app/", "pc"),
+            session("s3", "c:/Users/me/other", "pc"),
+        )
+        assertEquals(listOf("s1", "s2"), projectSessions("c:/Users/me/app/", sessions).map { it.id })
     }
 }

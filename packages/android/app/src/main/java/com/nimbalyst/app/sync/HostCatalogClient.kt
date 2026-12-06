@@ -1,7 +1,10 @@
 package com.nimbalyst.app.sync
 
 import com.google.gson.Gson
+import com.google.gson.JsonNull
+import com.google.gson.JsonParseException
 import com.google.gson.JsonObject
+import com.google.gson.JsonPrimitive
 import com.nimbalyst.app.crypto.CryptoManager
 import java.util.UUID
 import kotlinx.coroutines.CoroutineStart
@@ -29,21 +32,23 @@ internal class HostCatalogClient(
 
     suspend fun hostProjects(host: String): Result<List<HostProject>> =
         request(host, "host-projects-request", "host-projects-response", JsonObject()).mapCatching { body ->
-            val result = gson.fromJson(body, HostProjectsResult::class.java)
+            val result = decode(body, HostProjectsResult::class.java)
             result.error?.takeIf { it.isNotEmpty() }?.let { throw IllegalStateException(it) }
-            result.projects.filter { (it.path as String?).isNullOrEmpty().not() && (it.name as String?).isNullOrEmpty().not() }
+            (result.projects as List<HostProject>?).orEmpty()
+                .filter { (it.path as String?).isNullOrEmpty().not() && (it.name as String?).isNullOrEmpty().not() }
         }
 
     suspend fun hostDirectory(host: String, path: String?, includeHidden: Boolean = false): Result<HostDirectoryResult> {
         val fields = JsonObject().apply {
-            path?.let { addProperty("path", it) }
+            add("path", path?.let { JsonPrimitive(it) } ?: JsonNull.INSTANCE)
             addProperty("includeHidden", includeHidden)
         }
         return request(host, "host-directory-request", "host-directory-response", fields).mapCatching { body ->
-            val result = gson.fromJson(body, HostDirectoryResult::class.java)
-            val entries = result.entries.filter { (it.path as String?).isNullOrEmpty().not() && (it.name as String?).isNullOrEmpty().not() }
+            val result = decode(body, HostDirectoryResult::class.java)
+            val entries = (result.entries as List<HostDirectoryEntry>?).orEmpty()
+                .filter { (it.path as String?).isNullOrEmpty().not() && (it.name as String?).isNullOrEmpty().not() }
             result.error?.takeIf { it.isNotEmpty() && entries.isEmpty() }?.let { throw IllegalStateException(it) }
-            result.copy(entries = entries)
+            result.copy(entries = entries, roots = (result.roots as List<String>?).orEmpty())
         }
     }
 
@@ -82,11 +87,19 @@ internal class HostCatalogClient(
         return answered ?: failure(NO_ANSWER)
     }
 
+    private fun <T> decode(body: JsonObject, type: Class<T>): T =
+        try {
+            gson.fromJson(body, type)
+        } catch (error: JsonParseException) {
+            throw IllegalStateException(UNREADABLE)
+        }
+
     private fun <T> failure(message: String): Result<T> = Result.failure(IllegalStateException(message))
 
     private companion object {
         const val MISSING_KEY = "Sync encryption key is not available."
         const val OFFLINE = "The selected machine is offline."
         const val NO_ANSWER = "No answer from the machine."
+        const val UNREADABLE = "The computer sent an answer the phone could not read."
     }
 }

@@ -60,6 +60,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nimbalyst.app.data.SessionEntity
 import com.nimbalyst.app.ui.navigation.WorkspaceNavigation
 import com.nimbalyst.app.ui.sessionlist.CreateKind
+import com.nimbalyst.app.ui.hostprojects.projectSessions
 import com.nimbalyst.app.ui.sessionlist.CreateMenu
 import com.nimbalyst.app.ui.sessionlist.CreationChoice
 import com.nimbalyst.app.ui.sessionlist.CreationPreferences
@@ -119,8 +120,13 @@ fun SessionListScreen(
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as NimbalystApplication
-    val sessions by remember(projectId) { app.repository.observeSessionsForProject(projectId) }
-        .collectAsState(initial = null)
+    val sessions by remember(projectId, hostDeviceId) {
+        if (hostDeviceId == null) {
+            app.repository.observeSessionsForProject(projectId)
+        } else {
+            app.repository.observeActiveSessions().map { projectSessions(projectId, it) }
+        }
+    }.collectAsState(initial = null)
     val metaAgentEnabled by app.syncManager.metaAgentEnabled.collectAsState()
     val availableModels by app.syncManager.availableModels.collectAsState()
     val desktopDefaultModel by app.syncManager.desktopDefaultModel.collectAsState()
@@ -212,9 +218,7 @@ fun SessionListScreen(
         value = if (all == null || filter.scope !is HostScope.Host) {
             emptyList()
         } else {
-            withContext(Dispatchers.Default) {
-                SessionListGrouping.buildGroups(all, filter.copy(scope = HostScope.Unattributed))
-            }
+            withContext(Dispatchers.Default) { SessionListGrouping.unattributedGroups(all, filter) }
         }
     }
     var showOtherSessions by rememberSaveable(projectId) { mutableStateOf(false) }
@@ -394,11 +398,11 @@ fun SessionListScreen(
                             item(key = "h-other") {
                                 OtherSessionsHeader(
                                     count = otherGroups.sumOf { it.sessionIds.size },
-                                    expanded = showOtherSessions,
+                                    expanded = showOtherSessions || current.isEmpty,
                                     onClick = { showOtherSessions = !showOtherSessions }
                                 )
                             }
-                            if (showOtherSessions) {
+                            if (showOtherSessions || current.isEmpty) {
                                 groupItems(otherGroups, selectedSessionId, ::isExpanded, ::toggle, onSelectSession, onLongPress, rowMenu)
                             }
                         }

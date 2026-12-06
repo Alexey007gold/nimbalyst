@@ -22,6 +22,7 @@ class SealedControlTest {
         "hostProjectsRequest.json" to HostProjectsRequestPayload::class.java,
         "hostProjectsResponse.json" to HostProjectsResult::class.java,
         "hostDirectoryRequest.json" to HostDirectoryRequestPayload::class.java,
+        "hostDirectoryRootsRequest.json" to HostDirectoryRequestPayload::class.java,
         "hostDirectoryResponse.json" to HostDirectoryResult::class.java,
         "workspaceTrustRequest.json" to WorkspaceTrustRequestPayload::class.java,
         "workspaceTrustResponse.json" to WorkspaceTrustResponsePayload::class.java,

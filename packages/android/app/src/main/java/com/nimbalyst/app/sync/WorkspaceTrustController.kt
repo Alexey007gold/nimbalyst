@@ -33,20 +33,19 @@ internal class WorkspaceTrustController(
     private val send: (SessionControlPayload) -> Result<Unit>,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
+    private val lock = Any()
+    private var prompts = emptyList<WorkspaceTrustPrompt>()
+    private val expiries = mutableMapOf<String, Job>()
     private val _pending = MutableStateFlow<WorkspaceTrustPrompt?>(null)
     val pending: StateFlow<WorkspaceTrustPrompt?> = _pending.asStateFlow()
 
-    private var expiry: Job? = null
-
     init {
         scope.launch { bus.messages.collect { receive(it) } }
-        scope.launch {
-            completions.collect { outcome -> if (_pending.value?.requestId == outcome.requestId) clear() }
-        }
+        scope.launch { completions.collect { remove(it.requestId) } }
     }
 
     suspend fun respond(requestId: String, choice: String?): Result<Unit> {
-        val prompt = _pending.value?.takeIf { it.requestId == requestId }
+        val prompt = synchronized(lock) { prompts.firstOrNull { it.requestId == requestId } }
             ?: return Result.failure(IllegalStateException(NOT_PENDING))
         if (choice != null && choice !in WORKSPACE_TRUST_CHOICES) {
             return Result.failure(IllegalArgumentException("Choose a valid trust mode for the folder."))
@@ -60,7 +59,7 @@ internal class WorkspaceTrustController(
         val carrier = carrierSessionId(prompt.hostDeviceId)
         val sent = send(message(prompt, "workspace-trust-response", SealedControl.seal(key, body), carrier))
         if (sent.isSuccess) {
-            clear()
+            remove(requestId)
             extendCreate(requestId, SessionCreationTracker.TIMEOUT_MS)
         }
         return sent
@@ -74,19 +73,26 @@ internal class WorkspaceTrustController(
         val path = body.string("workspacePath") ?: return
         val name = body.string("workspaceName") ?: return
         val host = pendingHost(requestId) ?: return
-        if (message.sentByDeviceId != host || _pending.value?.requestId == requestId) return
+        if (message.sentByDeviceId != host) return
 
         val prompt = WorkspaceTrustPrompt(requestId, host, path, name)
-        _pending.value = prompt
-        extendCreate(requestId, WORKSPACE_TRUST_TIMEOUT_MS + WORKSPACE_TRUST_CREATE_EXTENSION_MS)
-        expiry?.cancel()
-        expiry = scope.launch {
-            delay(WORKSPACE_TRUST_TIMEOUT_MS)
-            if (_pending.value == prompt) _pending.value = null
+        val added = synchronized(lock) {
+            if (prompts.any { it.requestId == requestId }) {
+                false
+            } else {
+                expiries[requestId] = scope.launch {
+                    delay(WORKSPACE_TRUST_TIMEOUT_MS)
+                    remove(requestId)
+                }
+                publish(prompts + prompt)
+                true
+            }
         }
+        if (!added) return
+        extendCreate(requestId, WORKSPACE_TRUST_TIMEOUT_MS + WORKSPACE_TRUST_CREATE_EXTENSION_MS)
         val ack = JsonObject().apply { addProperty("requestId", requestId) }
         if (send(message(prompt, "workspace-trust-ack", SealedControl.seal(key, ack), carrierSessionId(host))).isFailure) {
-            clear()
+            remove(requestId)
         }
     }
 
@@ -101,9 +107,14 @@ internal class WorkspaceTrustController(
             targetDeviceId = prompt.hostDeviceId,
         )
 
-    private fun clear() {
-        expiry?.cancel()
-        _pending.value = null
+    private fun remove(requestId: String) = synchronized(lock) {
+        expiries.remove(requestId)?.cancel()
+        publish(prompts.filterNot { it.requestId == requestId })
+    }
+
+    private fun publish(next: List<WorkspaceTrustPrompt>) {
+        prompts = next
+        _pending.value = next.firstOrNull()
     }
 
     private fun JsonObject.string(name: String): String? =

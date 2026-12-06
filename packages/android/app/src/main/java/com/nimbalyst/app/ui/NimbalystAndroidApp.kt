@@ -227,9 +227,9 @@ private fun MainApp(navigation: WorkspaceNavigation, sessionStores: SessionDetai
 
     PushOptInPrompt()
 
-    val trustPrompt by app.syncManager.workspaceTrust.pending.collectAsState()
+    val trustPrompt by app.syncManager.hostControl.trust.pending.collectAsState()
     trustPrompt?.let { prompt ->
-        WorkspaceTrustDialog(prompt) { choice -> app.syncManager.workspaceTrust.respond(prompt.requestId, choice) }
+        WorkspaceTrustDialog(prompt) { choice -> app.syncManager.hostControl.trust.respond(prompt.requestId, choice) }
     }
 
     // Both panes are movable and keep their saveable state, so crossing the 700dp line

@@ -38,6 +38,10 @@ const witnesses = {
     messageType: 'host-directory-request',
     plaintext: { requestId: 'req-dir-1', path: 'C:\\Users\\me', includeHidden: true } satisfies Required<HostDirectoryRequestPayload>,
   },
+  'hostDirectoryRootsRequest.json': {
+    messageType: 'host-directory-request',
+    plaintext: { requestId: 'req-dir-0', path: null, includeHidden: false } satisfies Required<HostDirectoryRequestPayload>,
+  },
   'hostDirectoryResponse.json': {
     messageType: 'host-directory-response',
     plaintext: {

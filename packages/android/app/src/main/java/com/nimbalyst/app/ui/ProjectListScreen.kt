@@ -58,6 +58,7 @@ import com.nimbalyst.app.ui.hostprojects.FolderPickerFlow
 import com.nimbalyst.app.ui.hostprojects.HostProjectsState
 import com.nimbalyst.app.ui.navigation.WorkspaceNavigation
 import com.nimbalyst.app.ui.hostprojects.hostProjectRows
+import com.nimbalyst.app.ui.hostprojects.otherProjectRows
 import com.nimbalyst.app.ui.theme.NimbalystColors
 import com.nimbalyst.app.utils.RelativeTimestamp
 import kotlinx.coroutines.delay
@@ -90,11 +91,15 @@ fun ProjectListScreen(
         return
     }
 
-    val projects = remember(hostDeviceId, hostState.items, activeSessions, allProjects) {
-        if (hostDeviceId == null) allProjects else hostProjectRows(hostDeviceId, hostState.items, activeSessions)
+    val hostRows = remember(hostDeviceId, hostState.items, activeSessions) {
+        hostDeviceId?.let { hostProjectRows(it, hostState.items, activeSessions) }.orEmpty()
     }
-    val otherProjects = remember(hostDeviceId, hostState.unattributedProjectIds, allProjects) {
-        if (hostDeviceId == null) emptyList() else allProjects.filter { it.id in hostState.unattributedProjectIds }
+    val projects = remember(hostDeviceId, hostRows, allProjects) {
+        if (hostDeviceId == null) allProjects else hostRows.map { it.project }
+    }
+    val openProjectIds = remember(hostRows) { hostRows.filter { it.isOpen }.map { it.project.id }.toSet() }
+    val otherProjects = remember(hostDeviceId, projects, allProjects, activeSessions) {
+        if (hostDeviceId == null) emptyList() else otherProjectRows(hostDeviceId, allProjects, projects, activeSessions)
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -166,6 +171,7 @@ fun ProjectListScreen(
                             project = project,
                             isFirst = index == 0,
                             isLast = index == projects.lastIndex,
+                            isOpen = project.id in openProjectIds,
                             onClick = { onOpenProject(project) }
                         )
                     }
@@ -231,7 +237,8 @@ private fun ProjectRow(
     project: ProjectEntity,
     isFirst: Boolean,
     isLast: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    isOpen: Boolean = false,
 ) {
     val corner = 10.dp
     val shape = RoundedCornerShape(
@@ -262,6 +269,13 @@ private fun ProjectRow(
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurface
                 )
+                if (isOpen) {
+                    Text(
+                        text = stringResource(R.string.projects_open_on_computer),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = NimbalystColors.primary
+                    )
+                }
                 if (project.sessionCount > 0) {
                     Text(
                         text = pluralStringResource(

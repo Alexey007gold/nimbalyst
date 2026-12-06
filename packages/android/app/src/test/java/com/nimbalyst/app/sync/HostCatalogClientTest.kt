@@ -2,7 +2,9 @@ package com.nimbalyst.app.sync
 
 import com.google.gson.Gson
 import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import com.nimbalyst.app.crypto.CryptoManager
+import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -120,8 +122,12 @@ class HostCatalogClientTest {
         val listing = HostDirectoryResult(requestId = "ignored", roots = listOf("/"))
         client(send = answering("host-directory-response", gson.toJsonTree(listing).asJsonObject)).hostDirectory("mac", null).getOrThrow()
         val payload = opened(sent.single())
-        assertTrue(!payload.has("path") || payload.get("path").isJsonNull)
+        assertTrue("the host rejects a roots request without an explicit null path", payload.has("path") && payload.get("path").isJsonNull)
         assertEquals(false, payload.get("includeHidden").asBoolean)
+        val witness = JsonParser.parseString(File("../../collab-protocol/fixtures/sealedControl/hostDirectoryRootsRequest.json").readText())
+            .asJsonObject.getAsJsonObject("plaintext")
+        witness.addProperty("requestId", payload.get("requestId").asString)
+        assertEquals(witness, payload)
     }
 
     private fun assertNoAnswer(label: String, send: (SessionControlPayload) -> Result<Unit>) = runBlocking<Unit> {
@@ -173,6 +179,33 @@ class HostCatalogClientTest {
         val body = gson.toJsonTree(HostProjectsResult(requestId = "ignored", error = "Could not read recent projects")).asJsonObject
         val result = client(send = answering("host-projects-response", body)).hostProjects("mac")
         assertEquals("Could not read recent projects", result.exceptionOrNull()?.message)
+    }
+
+    @Test
+    fun `a directory error with no entries becomes the failure message`() = runBlocking<Unit> {
+        val listing = HostDirectoryResult(requestId = "ignored", error = "Invalid request")
+        val result = client(send = answering("host-directory-response", gson.toJsonTree(listing).asJsonObject)).hostDirectory("mac", null)
+        assertEquals("Invalid request", result.exceptionOrNull()?.message)
+    }
+
+    @Test
+    fun `a directory error next to some entries is kept as a warning with the entries`() = runBlocking<Unit> {
+        val listing = HostDirectoryResult(
+            requestId = "ignored",
+            path = "/home",
+            entries = listOf(HostDirectoryEntry("a", "/home/a")),
+            error = "Some folders could not be read",
+        )
+        val directory = client(send = answering("host-directory-response", gson.toJsonTree(listing).asJsonObject)).hostDirectory("mac", "/home").getOrThrow()
+        assertEquals("Some folders could not be read", directory.error)
+        assertEquals(listOf("a"), directory.entries.map { it.name })
+    }
+
+    @Test
+    fun `an answer the phone cannot read fails with a message instead of looking empty`() = runBlocking<Unit> {
+        val malformed = JsonObject().apply { addProperty("projects", "not a list") }
+        val result = client(send = answering("host-projects-response", malformed)).hostProjects("mac")
+        assertEquals("The computer sent an answer the phone could not read.", result.exceptionOrNull()?.message)
     }
 
     @Test

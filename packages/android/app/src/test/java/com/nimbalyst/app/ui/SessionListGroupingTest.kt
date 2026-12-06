@@ -218,6 +218,19 @@ class SessionListGroupingTest {
     }
 
     @Test
+    fun `the other-or-older groups never reuse a key of the host's own groups`() {
+        val sessions = listOf(
+            session("stamped", 1L, hostDeviceId = "desk").copy(worktreeId = "wt"),
+            session("unstamped", 2L).copy(worktreeId = "wt"),
+        )
+        val own = SessionListGrouping.buildGroups(sessions, SessionListFilter(scope = HostScope.Host("desk")))
+        val other = SessionListGrouping.unattributedGroups(sessions, SessionListFilter(scope = HostScope.Host("desk")))
+
+        assertEquals(setOf("unstamped"), visibleIds(other))
+        assertTrue(own.map { it.key }.intersect(other.map { it.key }.toSet()).isEmpty())
+    }
+
+    @Test
     fun `the all scope lists every session`() {
         val sessions = listOf(session("mine", 1L, hostDeviceId = "desk"), session("legacy", 3L))
         assertEquals(setOf("mine", "legacy"), visibleIds(groups(sessions, SessionListFilter())))

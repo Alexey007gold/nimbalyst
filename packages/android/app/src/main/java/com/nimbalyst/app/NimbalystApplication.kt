@@ -60,7 +60,7 @@ class NimbalystApplication : Application() {
     val hostProjects: HostProjectsModel by lazy {
         HostProjectsModel(
             scope = applicationScope,
-            fetch = { host -> syncManager.hostCatalog.hostProjects(host) },
+            fetch = { host -> syncManager.hostControl.catalog.hostProjects(host) },
             local = {
                 HostLocalCatalog(
                     sessions = repository.observeActiveSessions().first(),
