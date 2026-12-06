@@ -50,6 +50,8 @@ internal fun creationOptions(
     targetDeviceId: String?,
     parentSessionId: String? = null,
     available: List<SyncedAvailableModel> = emptyList(),
+    effortLevel: String? = null,
+    thinkingMode: String? = null,
 ) = SessionCreationOptions(
     projectId = projectId,
     sessionType = if (kind == CreateKind.WORKSTREAM) SessionListGrouping.WORKSTREAM_TYPE else null,
@@ -57,6 +59,8 @@ internal fun creationOptions(
     provider = providerForModel(modelId, available),
     model = modelId,
     agentRole = if (kind == CreateKind.META_AGENT) SessionListGrouping.META_AGENT_ROLE else null,
+    effortLevel = effortLevel?.takeIf { it in CreationDefaults.effortLevels },
+    thinkingMode = thinkingMode?.takeIf { it in CreationDefaults.thinkingModes },
     targetDeviceId = targetDeviceId,
 )
 
@@ -77,11 +81,15 @@ internal class SessionListActions(
         modelId: String?,
         parentSessionId: String? = null,
         navigate: Boolean = true,
+        effortLevel: String? = null,
+        thinkingMode: String? = null,
         onCreated: suspend (String) -> Unit = {},
     ) {
         val options = creationOptions(
             kind, projectId, modelId, targetDeviceId, parentSessionId,
             available = app.syncManager.availableModels.value,
+            effortLevel = effortLevel,
+            thinkingMode = thinkingMode,
         )
         app.syncManager.createSession(options).fold(
             onSuccess = { requestId ->

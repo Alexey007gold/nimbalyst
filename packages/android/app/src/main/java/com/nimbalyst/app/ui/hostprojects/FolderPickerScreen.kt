@@ -47,6 +47,8 @@ import com.nimbalyst.app.R
 import com.nimbalyst.app.sync.HOST_DIRECTORY_ENTRY_CAP
 import com.nimbalyst.app.ui.navigation.WorkspaceNavigation
 import com.nimbalyst.app.ui.sessionlist.CreateKind
+import com.nimbalyst.app.ui.sessionlist.CreationChoice
+import com.nimbalyst.app.ui.sessionlist.CreationPreferences
 import com.nimbalyst.app.ui.sessionlist.LastUsedModel
 import com.nimbalyst.app.ui.sessionlist.ModelPickerDialog
 import com.nimbalyst.app.ui.sessionlist.SessionListActions
@@ -71,12 +73,21 @@ fun FolderPickerFlow(
     val availableModels by app.syncManager.availableModels.collectAsState()
     val desktopDefaultModel by app.syncManager.desktopDefaultModel.collectAsState()
     val lastUsedModel = remember { LastUsedModel(context) }
+    val creationPreferences = remember { CreationPreferences(context) }
     var pendingFolder by rememberSaveable { mutableStateOf<String?>(null) }
     val failureFallback = stringResource(R.string.session_create_failed_fallback)
 
-    fun start(folder: String, modelId: String?) {
-        modelId?.let(lastUsedModel::set)
-        SessionListActions(app, navigation, folder, hostDeviceId, failureFallback).create(CreateKind.SESSION, modelId)
+    fun start(folder: String, choice: CreationChoice?) {
+        choice?.let {
+            lastUsedModel.set(it.modelId)
+            creationPreferences.remember(it.effortLevel, it.thinkingMode)
+        }
+        SessionListActions(app, navigation, folder, hostDeviceId, failureFallback).create(
+            CreateKind.SESSION,
+            choice?.modelId,
+            effortLevel = choice?.effortLevel,
+            thinkingMode = choice?.thinkingMode,
+        )
         pendingFolder = null
         onClose()
     }
@@ -174,7 +185,9 @@ fun FolderPickerFlow(
             title = stringResource(R.string.session_list_new_session),
             models = availableModels,
             initialModelId = resolveModel(availableModels, lastUsedModel.get(), desktopDefaultModel),
-            onCreate = { id -> start(folder, id) },
+            initialEffortLevel = creationPreferences.effortLevel(),
+            initialThinkingMode = creationPreferences.thinkingMode(),
+            onCreate = { choice -> start(folder, choice) },
             onDismiss = { pendingFolder = null }
         )
     }
