@@ -318,6 +318,7 @@ Companion app; pairs with a desktop over encrypted sync. Voice mode is not inclu
 - Synced projects and sessions with unread state and desktop connection indicator
 - Session transcript viewing (WebView)
 - Create sessions, worktrees, workstreams, and Meta Agent sessions (when the desktop alpha is on) on a chosen desktop, choosing the model at creation from the desktop's list
+- Control a chosen desktop, Windows or Mac: the session list shows only that desktop's sessions (sessions from before desktops were recorded sit in an Other or older group), the project list is the desktop's own list, a folder picker browses any folder on its disk to start a session there, new sessions can set effort and thinking mode, and the desktop's folder-trust prompt is answered from the phone. Catalog and trust messages are encrypted device-to-device. Requires desktops that share the account's sync key
 - Files tab: browse and edit synced project markdown documents
 - Team Wiki and Team Trackers on the phone, matching iOS (console links open the app through verified App Links); needs an Android System WebView with multi-profile support. Requires the updated sync server
 - Local wiki on the phone, matching iOS: Wiki tab with the page tree, in-app links between pages, read-only typed fields and table rows, editable page bodies with frontmatter preserved. Requires an updated desktop syncing the project
