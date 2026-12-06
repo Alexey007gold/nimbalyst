@@ -177,6 +177,45 @@ class SyncManagerApiTest {
     }
 
     @Test
+    fun `a session control broadcast from another device reaches the control messages flow`() = runBlocking<Unit> {
+        val received = mutableListOf<SessionControlPayload>()
+        val collector = launch(Dispatchers.Unconfined) { manager.sessionControlMessages.collect { received += it } }
+
+        deliver("sessionControlBroadcast") {
+            add("message", JsonObject().apply {
+                addProperty("sessionId", "carrier-1")
+                addProperty("messageType", "host-projects-response")
+                add("payload", JsonObject().apply { addProperty("requestId", "r1") })
+                addProperty("timestamp", 5L)
+                addProperty("sentBy", "desktop")
+                addProperty("sentByDeviceId", "host-1")
+                addProperty("targetDeviceId", "phone-1")
+            })
+            addProperty("fromConnectionId", "conn-1")
+        }
+        collector.cancel()
+
+        val message = received.single()
+        assertEquals("carrier-1", message.sessionId)
+        assertEquals("host-projects-response", message.messageType)
+        assertEquals("host-1", message.sentByDeviceId)
+        assertEquals("phone-1", message.targetDeviceId)
+        assertEquals("r1", message.payload!!.get("requestId").asString)
+    }
+
+    @Test
+    fun `a malformed session control broadcast publishes nothing`() = runBlocking<Unit> {
+        val received = mutableListOf<SessionControlPayload>()
+        val collector = launch(Dispatchers.Unconfined) { manager.sessionControlMessages.collect { received += it } }
+
+        deliver("sessionControlBroadcast") { addProperty("fromConnectionId", "conn-1") }
+        deliver("sessionControlBroadcast") { addProperty("message", "not an object") }
+        collector.cancel()
+
+        assertTrue(received.isEmpty())
+    }
+
+    @Test
     fun `controls go to the session host, and archive and reparent are written locally and published`() = runBlocking<Unit> {
         broadcast(entry("s1") { addProperty("hostDeviceId", "desk-1"); addProperty("createdBySessionId", "desktop-manager") })
 
