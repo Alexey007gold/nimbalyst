@@ -97,6 +97,10 @@ class SyncManager internal constructor(
         onReady = { requestId, sessionId -> creationDrafts.remove(requestId)?.let { updateDraftInput(sessionId, it) } }
     )
     private val controlBus = SessionControlBus()
+    internal val hostCatalog = HostCatalogClient(
+        controlBus, { crypto }, { presence.deviceId }, { _connectedDevices.value },
+        repository::latestSessionIdForHost, commands::sendAddressed,
+    )
     private val indexHandler = IndexMessageHandler(
         repository, decoder, gson, { crypto }, _state, _connectedDevices,
         settings, indexRequests, creations, commands, signals, errors, controlBus,

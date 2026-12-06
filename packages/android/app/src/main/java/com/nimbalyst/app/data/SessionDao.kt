@@ -19,6 +19,9 @@ interface SessionDao {
     @Query("SELECT * FROM sessions WHERE id = :sessionId LIMIT 1")
     suspend fun getById(sessionId: String): SessionEntity?
 
+    @Query("SELECT id FROM sessions WHERE hostDeviceId = :hostDeviceId ORDER BY updatedAt DESC LIMIT 1")
+    suspend fun latestIdForHost(hostDeviceId: String): String?
+
     @Query("DELETE FROM sessions WHERE id = :sessionId")
     suspend fun deleteById(sessionId: String)
 

@@ -137,6 +137,8 @@ class NimbalystRepository(
 
     suspend fun getSession(sessionId: String): SessionEntity? = database.sessionDao().getById(sessionId)
 
+    suspend fun latestSessionIdForHost(hostDeviceId: String): String? = database.sessionDao().latestIdForHost(hostDeviceId)
+
     /** Reads many rows in bounded batches rather than one query per id. */
     suspend fun getSessions(sessionIds: Collection<String>): Map<String, SessionEntity> =
         sessionIds.distinct().chunked(500)
