@@ -119,3 +119,14 @@ Build order, by vertical slice, each shippable and each failing-test-first:
 - That a prompt sent from the phone to a session on the selected host is picked up by that host.
 - That a phone-started create in a never-trusted folder succeeds end to end: ack within 10 seconds, the dialog, the response, and the session starting.
 - Whether the server relays catalog requests with a per-request session ID (needed for a host with no synced session).
+
+## Addendum: changing a session's settings mid-session (2026-12-06)
+
+Decided with the user after on-device use: a controller can change model, effort and thinking mode of a running remote session, and the change sticks to the session on the host, as it does locally.
+
+- The per-prompt `options` slot on a queued prompt gains `thinkingMode`, on every side with its fixtures. A controller sends only what the user changed, once with the next prompt.
+- The Electron host applies a new prompt's `options` to its session before storing the prompt: model (same provider only; another provider is refused and logged), mode, effort (clamped to the model's ceiling) and thinking mode. Values equal to the session's are not written. A failure to apply never blocks the prompt. Replays of an already-stored prompt do not re-apply.
+- The Mac controller used to send its default options with every prompt, which the host ignored. With the host applying them that would overwrite the session on every prompt, so it now tracks which options the user changed.
+- Android adds a model, effort and thinking control to the session composer: the models offered are the session's own provider's, effort and thinking apply to agent providers only, and "Unchanged" sends nothing.
+- Not done: the session's current effort and thinking are not synced to controllers, so a controller shows what it last chose, not what the host holds. The headless host still applies options per turn only. A change sent while a turn is running applies at once and drops the cached provider, as picking it locally mid-turn does.
+

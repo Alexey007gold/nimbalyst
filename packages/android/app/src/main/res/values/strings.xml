@@ -41,6 +41,13 @@
     <string name="trust_choice_allow_edits_only_description">File edits run automatically; shell commands and web requests ask first.</string>
     <string name="trust_choice_ask_every_time">Ask every time</string>
     <string name="trust_choice_ask_every_time_description">Approve each action before it runs. Your approvals are remembered.</string>
+    <string name="turn_settings_title">Model and effort</string>
+    <string name="turn_settings_hint">Applies to this session from your next prompt.</string>
+    <string name="turn_settings_model">Model</string>
+    <string name="turn_settings_unchanged">Unchanged</string>
+    <string name="turn_settings_done">Done</string>
+    <string name="turn_settings_thinking_on">Thinking on</string>
+    <string name="turn_settings_thinking_off">Thinking off</string>
     <string name="creation_effort">Effort</string>
     <string name="creation_thinking">Thinking</string>
     <string name="creation_host_default">Computer default</string>

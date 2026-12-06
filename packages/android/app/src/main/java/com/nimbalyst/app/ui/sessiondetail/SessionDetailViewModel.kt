@@ -53,6 +53,7 @@ class SessionDetailViewModel(
     private val app = application as NimbalystApplication
     private val repository = app.repository
     private val syncManager = app.syncManager
+    internal val turnSettings = TurnSettings()
 
     val session: StateFlow<SessionEntity?> = repository.observeSession(sessionId)
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
@@ -231,6 +232,7 @@ class SessionDetailViewModel(
 
     private fun send(promptText: String, sending: List<ComposeAttachment>, clearDraft: Boolean) {
         val now = System.currentTimeMillis()
+        val turnOptions = turnSettings.options()
 
         val requestId = delivery.begin(
             sessionId = sessionId,
@@ -249,7 +251,8 @@ class SessionDetailViewModel(
                     text = promptText,
                     attachments = sending.map {
                         PendingAttachment(bitmap = it.bitmap, filename = it.stored.filename, id = it.stored.id)
-                    }
+                    },
+                    options = turnOptions
                 )
             },
             beforeRestore = {
@@ -259,6 +262,7 @@ class SessionDetailViewModel(
             },
             onResult = { result ->
                 result.onSuccess {
+                    turnSettings.markSent(turnOptions)
                     AnalyticsManager.capture(
                         "mobile_ai_message_sent",
                         mapOf("hasAttachments" to sending.isNotEmpty(), "attachmentCount" to sending.size)

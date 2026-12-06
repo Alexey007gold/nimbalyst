@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.StopCircle
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -81,6 +82,8 @@ fun ComposeBar(
     onSubmit: () -> Unit,
     onStop: () -> Unit,
     modifier: Modifier = Modifier,
+    turnSettingsLabel: String? = null,
+    onOpenTurnSettings: () -> Unit = {},
 ) {
     val focusManager = LocalFocusManager.current
     var showAddSheet by rememberSaveable { mutableStateOf(false) }
@@ -101,6 +104,30 @@ fun ComposeBar(
         }
         AttachmentPreviewBar(attachments = attachments, onRemove = onRemoveAttachment)
         HorizontalDivider(color = NimbalystColors.border, thickness = 0.5.dp)
+
+        turnSettingsLabel?.let { label ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(NimbalystColors.backgroundSecondary)
+                    .clickable(onClick = onOpenTurnSettings)
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+            ) {
+                Icon(
+                    Icons.Filled.Tune,
+                    contentDescription = stringResource(R.string.turn_settings_title),
+                    tint = NimbalystColors.textMuted,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = NimbalystColors.textMuted,
+                    modifier = Modifier.padding(start = 8.dp)
+                )
+            }
+        }
 
         Row(
             modifier = Modifier
