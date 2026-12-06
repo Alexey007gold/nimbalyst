@@ -258,6 +258,29 @@ internal fun SectionHeader(text: String) {
 }
 
 @Composable
+internal fun OtherSessionsHeader(count: Int, expanded: Boolean, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(start = 8.dp, top = 16.dp, bottom = 4.dp, end = 8.dp)
+    ) {
+        Text(
+            text = stringResource(R.string.session_list_section_other, count),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f)
+        )
+        Icon(
+            imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
 internal fun timePeriodLabel(period: TimePeriod): String = stringResource(
     when (period) {
         TimePeriod.TODAY -> R.string.session_list_period_today

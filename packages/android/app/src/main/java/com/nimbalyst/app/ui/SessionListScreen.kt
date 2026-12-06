@@ -72,6 +72,8 @@ import com.nimbalyst.app.ui.sessionlist.resolveModel
 import com.nimbalyst.app.R
 import com.nimbalyst.app.ui.sessionlist.GroupHeader
 import com.nimbalyst.app.ui.sessionlist.GroupKind
+import com.nimbalyst.app.ui.sessionlist.HostScope
+import com.nimbalyst.app.ui.sessionlist.OtherSessionsHeader
 import com.nimbalyst.app.ui.sessionlist.PhaseFilter
 import com.nimbalyst.app.ui.sessionlist.SectionHeader
 import com.nimbalyst.app.ui.navigation.DocumentSurfaceMarker
@@ -107,7 +109,6 @@ fun SessionListScreen(
     onSelectSession: (String) -> Unit,
     onBack: () -> Unit,
     hostDeviceId: String? = null,
-    includeUnattributedSessions: Boolean = false,
     toolbarActions: @Composable RowScope.() -> Unit = {},
     navigation: WorkspaceNavigation = viewModel(),
     onOpenDocument: (relativePath: String) -> Unit = {},
@@ -187,8 +188,7 @@ fun SessionListScreen(
         phase = phaseFilter,
         includeArchived = showArchived,
         metaAgentEnabled = metaAgentEnabled,
-        hostDeviceId = hostDeviceId,
-        includeUnattributedSessions = includeUnattributedSessions,
+        scope = hostDeviceId?.let(HostScope::Host) ?: HostScope.All,
     )
     var windowSize by rememberSaveable(projectId) { mutableStateOf(PAGE_SIZE) }
     LaunchedEffect(filter) { windowSize = PAGE_SIZE }
@@ -204,6 +204,17 @@ fun SessionListScreen(
         }
     }
     val facets = sections?.facets
+    val otherGroups by produceState(emptyList<SessionListGrouping.Group>(), sessions, filter) {
+        val all = sessions
+        value = if (all == null || filter.scope !is HostScope.Host) {
+            emptyList()
+        } else {
+            withContext(Dispatchers.Default) {
+                SessionListGrouping.buildGroups(all, filter.copy(scope = HostScope.Unattributed))
+            }
+        }
+    }
+    var showOtherSessions by rememberSaveable(projectId) { mutableStateOf(false) }
 
     // A filter the list can no longer show (archives emptied, phases gone) resets itself.
     LaunchedEffect(facets) {
@@ -354,7 +365,7 @@ fun SessionListScreen(
                 val current = sections
                 when {
                     current == null -> Unit
-                    current.isEmpty -> EmptyState(isSearching = appliedSearch.isNotBlank(), notice = coverageNotice)
+                    current.isEmpty && otherGroups.isEmpty() -> EmptyState(isSearching = appliedSearch.isNotBlank(), notice = coverageNotice)
                     else -> LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 24.dp)
@@ -369,6 +380,18 @@ fun SessionListScreen(
                         current.timeline.forEach { (period, groups) ->
                             item(key = "h-${period.name}") { SectionHeader(timePeriodLabel(period)) }
                             groupItems(groups, selectedSessionId, ::isExpanded, ::toggle, onSelectSession, onLongPress, rowMenu)
+                        }
+                        if (otherGroups.isNotEmpty()) {
+                            item(key = "h-other") {
+                                OtherSessionsHeader(
+                                    count = otherGroups.sumOf { it.sessionIds.size },
+                                    expanded = showOtherSessions,
+                                    onClick = { showOtherSessions = !showOtherSessions }
+                                )
+                            }
+                            if (showOtherSessions) {
+                                groupItems(otherGroups, selectedSessionId, ::isExpanded, ::toggle, onSelectSession, onLongPress, rowMenu)
+                            }
                         }
                         if (current.hasMore) {
                             item(key = "page-loader") {

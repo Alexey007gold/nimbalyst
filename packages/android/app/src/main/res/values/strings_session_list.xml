@@ -18,6 +18,7 @@
     <string name="session_list_phase_planning">Planning</string>
     <string name="session_list_phase_done">Done</string>
     <string name="session_list_section_pinned">Pinned</string>
+    <string name="session_list_section_other">Other or older (%1$d)</string>
     <string name="session_list_period_today">Today</string>
     <string name="session_list_period_yesterday">Yesterday</string>
     <string name="session_list_period_this_week">This Week</string>

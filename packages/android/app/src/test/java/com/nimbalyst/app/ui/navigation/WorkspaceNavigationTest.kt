@@ -61,25 +61,18 @@ class WorkspaceNavigationTest {
     }
 
     @Test
-    fun `desktop history stays listed while the roster is empty or the process restarts`() {
-        fun device(id: String, type: String) =
-            DeviceInfo(deviceId = id, name = id, type = type, platform = "test", connectedAt = 0, lastActiveAt = 0)
+    fun `the chosen computer survives a restart, is never replaced by a default, and is dropped with the account`() {
         val saved = SavedStateHandle()
-        val nav = WorkspaceNavigation(saved).apply {
-            rememberHosts(listOf(device("mac", "desktop"), device("vm", "headless")))
-            adoptDefaultHost("mac")
-        }
-        assertTrue(nav.state.value.includesUnattributedSessions)
-        // Reconnecting after foreground reports no devices until the roster arrives.
-        nav.rememberHosts(emptyList())
-        assertTrue(nav.state.value.includesUnattributedSessions)
-        assertTrue(WorkspaceNavigation(saved).state.value.includesUnattributedSessions)
+        val nav = WorkspaceNavigation(saved).apply { adoptDefaultHost("mac") }
+        assertEquals("mac", WorkspaceNavigation(saved).state.value.hostDeviceId)
 
+        nav.adoptDefaultHost("vm")
+        assertEquals("mac", nav.state.value.hostDeviceId)
         nav.chooseHost("vm")
-        assertFalse("headless hosts own only their own sessions", nav.state.value.includesUnattributedSessions)
+        assertEquals("vm", WorkspaceNavigation(saved).state.value.hostDeviceId)
+
         nav.clearAccount()
-        nav.chooseHost("mac")
-        assertFalse("another account's roster does not carry over", nav.state.value.includesUnattributedSessions)
+        assertNull(nav.state.value.hostDeviceId)
     }
 
     @Test

@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 <!-- Changes to existing functionality go here -->
+- The Android session list shows only the selected computer's sessions; sessions from before computers were recorded appear in an Other or older group instead of under every computer.
 
 ### Fixed
 <!-- Bug fixes go here -->

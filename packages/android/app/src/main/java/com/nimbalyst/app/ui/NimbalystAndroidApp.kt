@@ -208,14 +208,11 @@ private fun MainApp(navigation: WorkspaceNavigation, sessionStores: SessionDetai
     val connectedDevices by app.syncManager.connectedDevices.collectAsState()
     val pairingState by app.pairingStore.state.collectAsState()
 
-    // The computer picker lists desktop and headless machines; the list is scoped to the
-    // chosen one. Desktop history synced before sessions carried a host stays under a desktop.
+    // The computer picker lists desktop and headless machines; the list is scoped to the chosen one.
     val hosts = remember(connectedDevices) { ExecutionHosts.hosts(connectedDevices) }
     LaunchedEffect(hosts) {
-        navigation.rememberHosts(hosts)
         navigation.adoptDefaultHost(ExecutionHosts.defaultHost(connectedDevices)?.deviceId)
     }
-    val includeUnattributed = nav.includesUnattributedSessions
     val computerPicker: @Composable RowScope.() -> Unit = {
         ComputerPicker(
             hosts = hosts,
@@ -226,7 +223,6 @@ private fun MainApp(navigation: WorkspaceNavigation, sessionStores: SessionDetai
     }
     // The panes below are created once; read these through State so they stay current.
     val currentPicker by rememberUpdatedState(computerPicker)
-    val currentIncludeUnattributed by rememberUpdatedState(includeUnattributed)
 
     PushOptInPrompt()
 
@@ -257,7 +253,6 @@ private fun MainApp(navigation: WorkspaceNavigation, sessionStores: SessionDetai
                         onOpenDocument = navigation::openDocument,
                         onTabChanged = navigation::clearSelection,
                         hostDeviceId = state.hostDeviceId,
-                        includeUnattributedSessions = currentIncludeUnattributed,
                         toolbarActions = { currentPicker() },
                         navigation = navigation
                     )

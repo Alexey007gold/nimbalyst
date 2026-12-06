@@ -3,6 +3,7 @@ package com.nimbalyst.app.ui
 import com.nimbalyst.app.data.SessionEntity
 import com.nimbalyst.app.ui.sessionlist.AggregatedStatus
 import com.nimbalyst.app.ui.sessionlist.GroupKind
+import com.nimbalyst.app.ui.sessionlist.HostScope
 import com.nimbalyst.app.sync.IndexCoverage
 import com.nimbalyst.app.ui.sessionlist.PhaseFilter
 import com.nimbalyst.app.ui.sessionlist.SearchCoverageNotice
@@ -196,17 +197,31 @@ class SessionListGroupingTest {
     }
 
     @Test
-    fun `host scope keeps unattributed history only when asked`() {
+    fun `a host scope lists only that host's own sessions`() {
         val sessions = listOf(
             session("mine", 1L, hostDeviceId = "desk"),
             session("other", 2L, hostDeviceId = "vm"),
             session("legacy", 3L)
         )
-        assertEquals(setOf("mine"), visibleIds(groups(sessions, SessionListFilter(hostDeviceId = "desk"))))
-        assertEquals(
-            setOf("mine", "legacy"),
-            visibleIds(groups(sessions, SessionListFilter(hostDeviceId = "desk", includeUnattributedSessions = true)))
+        assertEquals(setOf("mine"), visibleIds(groups(sessions, SessionListFilter(scope = HostScope.Host("desk")))))
+        assertEquals(setOf("other"), visibleIds(groups(sessions, SessionListFilter(scope = HostScope.Host("vm")))))
+    }
+
+    @Test
+    fun `the unattributed scope lists only sessions without a host stamp`() {
+        val sessions = listOf(
+            session("mine", 1L, hostDeviceId = "desk"),
+            session("legacy", 3L),
+            session("older", 4L)
         )
+        assertEquals(setOf("legacy", "older"), visibleIds(groups(sessions, SessionListFilter(scope = HostScope.Unattributed))))
+    }
+
+    @Test
+    fun `the all scope lists every session`() {
+        val sessions = listOf(session("mine", 1L, hostDeviceId = "desk"), session("legacy", 3L))
+        assertEquals(setOf("mine", "legacy"), visibleIds(groups(sessions, SessionListFilter())))
+        assertEquals(setOf("mine", "legacy"), visibleIds(groups(sessions, SessionListFilter(scope = HostScope.All))))
     }
 
     @Test
