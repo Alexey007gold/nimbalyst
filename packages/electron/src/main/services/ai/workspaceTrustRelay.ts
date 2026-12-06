@@ -1,6 +1,8 @@
 import {
+  isWorkspaceTrustChoice,
   WORKSPACE_TRUST_ACK_TIMEOUT_MS,
   WORKSPACE_TRUST_TIMEOUT_MS,
+  type WorkspaceTrustChoice,
   type WorkspaceTrustRequestPayload,
   type WorkspaceTrustResponsePayload,
 } from '@nimbalyst/collab-protocol';
@@ -23,7 +25,7 @@ export interface WorkspaceTrustRelaySchedule {
 
 export interface WorkspaceTrustRelayDeps {
   isWorkspaceTrusted(path: string): boolean;
-  trustWorkspace(path: string): void | Promise<void>;
+  trustWorkspace(path: string, choice?: WorkspaceTrustChoice): void | Promise<void>;
   sendRequest(payload: WorkspaceTrustRequestPayload): Promise<void>;
   onResponse(listener: (payload: WorkspaceTrustResponsePayload) => void): () => void;
   onAck(listener: (requestId: string) => void): () => void;
@@ -56,6 +58,7 @@ export function createWorkspaceTrustRelay(deps: WorkspaceTrustRelayDeps): Worksp
         let ackTimeoutHandle: unknown;
         let timeoutHandle: unknown;
         let pollHandle: unknown;
+        let choice: WorkspaceTrustChoice | undefined;
 
         const settle = (outcome: TrustOutcome | Promise<TrustOutcome>) => {
           if (settled) return;
@@ -69,12 +72,13 @@ export function createWorkspaceTrustRelay(deps: WorkspaceTrustRelayDeps): Worksp
         };
 
         const trustFromController = async (): Promise<TrustOutcome> => {
-          await deps.trustWorkspace(workspacePath);
+          await deps.trustWorkspace(workspacePath, choice);
           return 'trusted';
         };
 
         stopListening = deps.onResponse((payload) => {
           if (settled || payload.requestId !== requestId) return;
+          choice = payload.choice;
           settle(payload.decision === 'trust' ? trustFromController() : 'declined');
         });
         stopAckListening = deps.onAck((ackedRequestId) => {
@@ -112,7 +116,8 @@ function parseTrustResponse(message: SessionControlMessage): WorkspaceTrustRespo
   const decision = message.payload?.decision;
   if (typeof requestId !== 'string') return null;
   if (decision !== 'trust' && decision !== 'decline') return null;
-  return { requestId, decision };
+  const choice = message.payload?.choice;
+  return isWorkspaceTrustChoice(choice) ? { requestId, decision, choice } : { requestId, decision };
 }
 
 function parseTrustAck(message: SessionControlMessage): string | null {
@@ -125,8 +130,8 @@ export function createWorkspaceTrustRelayDeps(syncProvider: SyncProvider): Works
   const channel = createEncryptedControlChannel(syncProvider, getControlChannelKey);
   return {
     isWorkspaceTrusted: (path) => getPermissionService().getPermissionMode(path) !== null,
-    trustWorkspace: async (path) => {
-      await grantWorkspaceTrust(path);
+    trustWorkspace: async (path, choice) => {
+      await grantWorkspaceTrust(path, choice);
     },
     sendRequest: async (payload) => {
       await channel.send({

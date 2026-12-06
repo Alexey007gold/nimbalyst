@@ -107,7 +107,7 @@ function harness(options: { trusted?: () => boolean; sendRequest?: WorkspaceTrus
     relay,
     scheduler,
     activeListeners: () => active.size,
-    respond: (requestId: string, decision: 'trust' | 'decline') => { for (const listener of everRegistered) listener({ requestId, decision }); },
+    respond: (requestId: string, decision: 'trust' | 'decline', choice?: string) => { for (const listener of everRegistered) listener({ requestId, decision, ...(choice ? { choice } : {}) } as never); },
     ack: (requestId: string) => { for (const listener of everRegisteredAck) listener(requestId); },
   };
 }
@@ -136,13 +136,21 @@ describe('workspaceTrustRelay', () => {
     expect(h.deps.sendRequest).toHaveBeenCalledTimes(1);
   });
 
-  it('a trust response trusts with mode ask and resolves trusted', async () => {
+  it('a trust response without a choice trusts with the default and resolves trusted', async () => {
     const h = harness();
     const outcome = h.relay.ensureTrusted('req-1', PATH);
     h.respond('req-1', 'trust');
     await expect(outcome).resolves.toBe('trusted');
     expect(h.deps.trustWorkspace).toHaveBeenCalledTimes(1);
-    expect(h.deps.trustWorkspace.mock.calls[0]).toEqual([PATH]);
+    expect(h.deps.trustWorkspace.mock.calls[0]).toEqual([PATH, undefined]);
+  });
+
+  it('a trust response with a choice trusts the folder with that choice', async () => {
+    const h = harness();
+    const outcome = h.relay.ensureTrusted('req-1', PATH);
+    h.respond('req-1', 'trust', 'allow-edits-only');
+    await expect(outcome).resolves.toBe('trusted');
+    expect(h.deps.trustWorkspace.mock.calls[0]).toEqual([PATH, 'allow-edits-only']);
   });
 
   it('a decline response resolves declined and never trusts', async () => {
@@ -331,7 +339,26 @@ describe('workspaceTrustRelay', () => {
       expect(deps.isWorkspaceTrusted(PATH)).toBe(false);
       expect(deps.isWorkspaceTrusted(PATH)).toBe(true);
       await deps.trustWorkspace(PATH);
-      expect(mocks.grantWorkspaceTrust).toHaveBeenCalledWith(PATH);
+      expect(mocks.grantWorkspaceTrust).toHaveBeenCalledWith(PATH, undefined);
+      await deps.trustWorkspace(PATH, 'allow-edits-only');
+      expect(mocks.grantWorkspaceTrust).toHaveBeenLastCalledWith(PATH, 'allow-edits-only');
+    });
+
+    it('the real wiring forwards a known trust choice and drops an unknown one', async () => {
+      const { provider, emit } = fakeControlProvider();
+      const deps = createWorkspaceTrustRelayDeps(provider as never);
+      const received = vi.fn();
+      deps.onResponse(received);
+      const sealed = (payload: Record<string, unknown>) => sealControlPayload(key, payload);
+
+      emit({ sessionId: 'req-1', type: 'workspace-trust-response', payload: await sealed({ requestId: 'req-1', decision: 'trust', choice: 'allow-edits-only' }) });
+      emit({ sessionId: 'req-2', type: 'workspace-trust-response', payload: await sealed({ requestId: 'req-2', decision: 'trust', choice: 'run-anything' }) });
+      emit({ sessionId: 'req-3', type: 'workspace-trust-response', payload: await sealed({ requestId: 'req-3', decision: 'trust' }) });
+
+      await vi.waitFor(() => expect(received).toHaveBeenCalledTimes(3));
+      expect(received).toHaveBeenNthCalledWith(1, { requestId: 'req-1', decision: 'trust', choice: 'allow-edits-only' });
+      expect(received.mock.calls[1][0]).not.toHaveProperty('choice');
+      expect(received.mock.calls[2][0]).not.toHaveProperty('choice');
     });
 
     it('trust relay sends a sealed trust request and accepts only a sealed trust response that opens to a trust decision', async () => {

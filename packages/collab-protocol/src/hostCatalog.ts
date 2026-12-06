@@ -46,9 +46,25 @@ export interface WorkspaceTrustRequestPayload {
   workspaceName: string;
 }
 
+export const WORKSPACE_TRUST_CHOICES = [
+  'agent-verified',
+  'allow-everything',
+  'allow-edits-only',
+  'ask-every-time',
+] as const;
+
+export type WorkspaceTrustChoice = (typeof WORKSPACE_TRUST_CHOICES)[number];
+
+export const DEFAULT_WORKSPACE_TRUST_CHOICE: WorkspaceTrustChoice = 'ask-every-time';
+
+export function isWorkspaceTrustChoice(value: unknown): value is WorkspaceTrustChoice {
+  return typeof value === 'string' && (WORKSPACE_TRUST_CHOICES as readonly string[]).includes(value);
+}
+
 export interface WorkspaceTrustResponsePayload {
   requestId: string;
   decision: 'trust' | 'decline';
+  choice?: WorkspaceTrustChoice;
 }
 
 export const WORKSPACE_TRUST_TIMEOUT_MS = 5 * 60 * 1000;

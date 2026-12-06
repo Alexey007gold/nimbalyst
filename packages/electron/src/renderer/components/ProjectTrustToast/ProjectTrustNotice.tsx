@@ -10,6 +10,7 @@ import {
   DEFAULT_PROJECT_TRUST_CHOICE,
   PROJECT_TRUST_CHOICE_DESCRIPTIONS,
   PROJECT_TRUST_CHOICE_LABELS,
+  PROJECT_TRUST_CHOICES,
   getProjectTrustChoice,
   persistProjectTrustChoice,
   type ProjectTrustChoice,
@@ -31,13 +32,6 @@ interface ProjectTrustNoticeProps {
   /** Called when the forced choices dialog closes. */
   onDismiss?: () => void;
 }
-
-const PROJECT_TRUST_CHOICES: ProjectTrustChoice[] = [
-  'agent-verified',
-  'allow-everything',
-  'allow-edits-only',
-  'ask-every-time',
-];
 
 const EXTRA_AGENT_LABELS: Record<string, string> = {
   'claude-code-cli': 'Claude Code CLI',

@@ -1,15 +1,17 @@
-export type PermissionMode = 'ask' | 'allow-all' | 'bypass-all';
+import { WORKSPACE_TRUST_CHOICES, type WorkspaceTrustChoice } from '@nimbalyst/collab-protocol';
+import {
+  getTrustChoiceSettings,
+  type TrustChoiceSettings,
+  type TrustPermissionMode,
+} from '../../../shared/trustChoiceSettings';
 
-export type ProjectTrustChoice =
-  | 'agent-verified'
-  | 'allow-everything'
-  | 'allow-edits-only'
-  | 'ask-every-time';
+export type PermissionMode = TrustPermissionMode;
 
-export interface PersistedProjectTrustSettings {
-  permissionMode: PermissionMode;
-  allowAllUsesClassifier: boolean;
-}
+export type ProjectTrustChoice = WorkspaceTrustChoice;
+
+export const PROJECT_TRUST_CHOICES: readonly ProjectTrustChoice[] = WORKSPACE_TRUST_CHOICES;
+
+export type PersistedProjectTrustSettings = TrustChoiceSettings;
 
 export type ProjectTrustSeverity = 'primary' | 'warning' | 'neutral';
 
@@ -45,28 +47,6 @@ export const PROJECT_TRUST_CHOICE_DESCRIPTIONS: Record<
     'Approve each action before it runs. Your approvals are remembered.',
 };
 
-const PROJECT_TRUST_SETTINGS_BY_CHOICE: Record<
-  ProjectTrustChoice,
-  PersistedProjectTrustSettings
-> = {
-  'agent-verified': {
-    permissionMode: 'bypass-all',
-    allowAllUsesClassifier: true,
-  },
-  'allow-everything': {
-    permissionMode: 'bypass-all',
-    allowAllUsesClassifier: false,
-  },
-  'allow-edits-only': {
-    permissionMode: 'allow-all',
-    allowAllUsesClassifier: false,
-  },
-  'ask-every-time': {
-    permissionMode: 'ask',
-    allowAllUsesClassifier: false,
-  },
-};
-
 const PROJECT_TRUST_INDICATORS: Record<
   ProjectTrustChoice,
   Pick<ProjectTrustPresentation, 'icon' | 'severity'>
@@ -92,7 +72,7 @@ const PROJECT_TRUST_INDICATORS: Record<
 export function getProjectTrustSettings(
   choice: ProjectTrustChoice
 ): PersistedProjectTrustSettings {
-  return PROJECT_TRUST_SETTINGS_BY_CHOICE[choice];
+  return getTrustChoiceSettings(choice);
 }
 
 export function getProjectTrustChoice(
