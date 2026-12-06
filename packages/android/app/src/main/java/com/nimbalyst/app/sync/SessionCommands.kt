@@ -48,6 +48,9 @@ internal class SessionCommands(
     fun sendControlNow(sessionId: String, messageType: String, payload: JsonObject? = null): Result<Unit> =
         landed(requests.send(SyncRequestKind.SESSION_CONTROL, controlJson(sessionId, messageType, payload, hostBySession[sessionId])))
 
+    fun sendAddressed(message: SessionControlPayload): Result<Unit> =
+        landed(requests.send(SyncRequestKind.SESSION_CONTROL, gson.toJson(SessionControlMessage(message = message))))
+
     suspend fun cancelSession(sessionId: String): Result<Unit> = sendControl(sessionId, "cancel")
 
     /**

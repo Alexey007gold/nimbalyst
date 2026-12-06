@@ -216,6 +216,38 @@ class SyncManagerApiTest {
     }
 
     @Test
+    fun `a host catalog request goes out sealed and addressed to the host, and the host's broadcast answers it`() = runBlocking<Unit> {
+        deliver("devicesList") { add("devices", JsonArray().apply { add(device("mac")) }) }
+        val projects = async(Dispatchers.Unconfined) { manager.hostCatalog.hostProjects("mac") }
+
+        withTimeout(5_000) { while (sent("sessionControl").isEmpty()) delay(10) }
+        val request = sent("sessionControl").single().getAsJsonObject("message")
+        assertEquals("host-projects-request", request.get("messageType").asString)
+        assertEquals("mac", request.get("targetDeviceId").asString)
+        assertEquals("mobile", request.get("sentBy").asString)
+        val requestId = SealedControl.open(crypto, request.getAsJsonObject("payload"))!!.get("requestId").asString
+        assertEquals(requestId, request.get("sessionId").asString)
+
+        val answer = JsonObject().apply {
+            addProperty("requestId", requestId)
+            add("projects", JsonArray().apply {
+                add(JsonObject().apply { addProperty("path", "C:\\Users\\me\\app"); addProperty("name", "app"); addProperty("isOpen", true) })
+            })
+        }
+        deliver("sessionControlBroadcast") {
+            add("message", JsonObject().apply {
+                addProperty("sessionId", request.get("sessionId").asString)
+                addProperty("messageType", "host-projects-response")
+                add("payload", SealedControl.seal(crypto, answer))
+                addProperty("timestamp", 9L)
+                addProperty("sentBy", "desktop")
+                addProperty("sentByDeviceId", "mac")
+            })
+        }
+        assertEquals(listOf("app"), withTimeout(5_000) { projects.await() }.getOrThrow().map { it.name })
+    }
+
+    @Test
     fun `controls go to the session host, and archive and reparent are written locally and published`() = runBlocking<Unit> {
         broadcast(entry("s1") { addProperty("hostDeviceId", "desk-1"); addProperty("createdBySessionId", "desktop-manager") })
 

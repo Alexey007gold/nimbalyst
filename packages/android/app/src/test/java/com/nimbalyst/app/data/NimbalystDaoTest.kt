@@ -147,6 +147,23 @@ class NimbalystDaoTest {
     }
 
     @Test
+    fun `the latest session id for a host is its most recently updated row and ignores other hosts and unstamped rows`() = runTest {
+        projectDao.upsertAll(listOf(project()))
+        sessionDao.upsertAll(
+            listOf(
+                session("old", updatedAt = 10).copy(hostDeviceId = "mac"),
+                session("new", updatedAt = 30).copy(hostDeviceId = "mac"),
+                session("other-host", updatedAt = 99).copy(hostDeviceId = "pc"),
+                session("unstamped", updatedAt = 100),
+            )
+        )
+
+        assertEquals("new", sessionDao.latestIdForHost("mac"))
+        assertEquals("other-host", sessionDao.latestIdForHost("pc"))
+        assertNull(sessionDao.latestIdForHost("nobody"))
+    }
+
+    @Test
     fun `project observeAll respects sortOrder ascending`() = runTest {
         projectDao.upsertAll(
             listOf(
