@@ -6,7 +6,7 @@ import {
   selectedRemoteMachineAtom,
   selectedRemoteProjectAtom,
 } from '../../store/atoms/remoteProjects';
-import { MachineList } from './MachineList';
+import { MachineSelect } from './MachineSelect';
 import { ProjectList } from './ProjectList';
 import { FolderBrowser } from './FolderBrowser';
 import { RemoteProjectSessions } from './RemoteProjectSessions';
@@ -58,16 +58,14 @@ export function RemoteMachinesApp() {
       <div className="remote-machines-titlebar flex shrink-0 items-center border-b border-nim bg-nim-secondary pr-3 text-[13px] font-semibold">
         Remote Machines
       </div>
-      <div className="flex min-h-0 flex-1">
-        <MachineList />
-        <main className="flex min-w-0 flex-1 flex-col overflow-y-auto">
-          {host ? (
-            <MachinePane hostDeviceId={host} />
-          ) : (
-            <div className="p-4 text-[12px] text-nim-faint">Select a machine to see its projects.</div>
-          )}
-        </main>
-      </div>
+      <MachineSelect />
+      <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
+        {host ? (
+          <MachinePane hostDeviceId={host} />
+        ) : (
+          <div className="p-4 text-[12px] text-nim-faint">Select a machine to see its projects.</div>
+        )}
+      </main>
       <RemoteTrustDialog />
     </div>
   );
