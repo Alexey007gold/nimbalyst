@@ -21,6 +21,12 @@ function device(deviceId: string, name: string, isOnline: boolean): DeviceInfo {
   return { deviceId, name, type: 'desktop', platform: deviceId === 'pc' ? 'win32' : 'darwin', connectedAt: 1, lastActiveAt: 1, isOnline };
 }
 
+async function chooseMachine(view: ReturnType<typeof render>, deviceId: string) {
+  const dropdown = await view.findByRole('combobox', { name: 'Machine' });
+  await waitFor(() => expect(dropdown.querySelector(`option[value="${deviceId}"]`)).not.toBeNull());
+  fireEvent.change(dropdown, { target: { value: deviceId } });
+}
+
 const machines = [device('pc', 'Gaming PC', true), device('mini', 'Mac mini', false)];
 const projects = [
   { path: 'C:\\Users\\me\\Game Engine', name: 'Game Engine', isOpen: true, lastActivityAt: 20 },
@@ -89,21 +95,31 @@ describe('RemoteMachinesApp', () => {
     expect(machineCalls()).toBe(2);
   });
 
-  it('does not select an offline machine', async () => {
+  it('lists machines in a dropdown and disables an offline one', async () => {
     const { store, view } = mount();
-    const offline = await view.findByRole('button', { name: /Mac mini/ });
+    const dropdown = (await view.findByRole('combobox', { name: 'Machine' })) as HTMLSelectElement;
 
-    fireEvent.click(offline);
-
-    expect((offline as HTMLButtonElement).disabled).toBe(true);
-    expect(offline.textContent).toContain('Offline');
+    const options = Array.from(dropdown.querySelectorAll('option')).filter((option) => option.value);
+    expect(options.map((option) => [option.value, option.disabled, option.textContent])).toEqual([
+      ['pc', false, 'Gaming PC · Windows · Online'],
+      ['mini', true, 'Mac mini · macOS · Offline'],
+    ]);
     expect(store.get(selectedRemoteMachineAtom)).toBeNull();
     expect(invoke).not.toHaveBeenCalledWith('ai:remoteHostProjects', 'mini');
   });
 
+  it('shows the chosen machine in the dropdown and loads its projects', async () => {
+    const { view } = mount();
+
+    await chooseMachine(view, 'pc');
+
+    expect(((await view.findByRole('combobox', { name: 'Machine' })) as HTMLSelectElement).value).toBe('pc');
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('ai:remoteHostProjects', 'pc'));
+  });
+
   it('stores the exact host path of the chosen project and shows the sessions slot', async () => {
     const { store, view } = mount();
-    fireEvent.click(await view.findByRole('button', { name: /Gaming PC/ }));
+    await chooseMachine(view, 'pc');
     const listed = await view.findAllByRole('button', { name: /Game Engine|api/ });
     expect(listed.map((button) => button.textContent)).toEqual([
       expect.stringContaining('C:\\Users\\me\\Game Engine'),
@@ -124,7 +140,7 @@ describe('RemoteMachinesApp', () => {
     });
     const { view } = mount();
 
-    fireEvent.click(await view.findByRole('button', { name: /Gaming PC/ }));
+    await chooseMachine(view, 'pc');
 
     await waitFor(() => expect(view.getByRole('alert').textContent).toBe('The host did not answer.'));
   });
@@ -136,7 +152,7 @@ describe('RemoteMachinesApp', () => {
       return { requestId: 'r', path: null, parent: null, roots: ['C:\\'], entries: [], truncated: false };
     });
     const { view } = mount();
-    fireEvent.click(await view.findByRole('button', { name: /Gaming PC/ }));
+    await chooseMachine(view, 'pc');
 
     fireEvent.click(await view.findByText('Browse folders'));
 
