@@ -238,6 +238,7 @@ private fun MainApp(navigation: WorkspaceNavigation, sessionStores: SessionDetai
                 if (projectId == null) {
                     ProjectListScreen(
                         hostDeviceId = state.hostDeviceId,
+                        navigation = navigation,
                         onOpenProject = { project ->
                             navigation.chooseProject(project.id)
                             AnalyticsManager.capture("mobile_project_selected")

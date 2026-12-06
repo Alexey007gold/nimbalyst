@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -36,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,11 +49,14 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nimbalyst.app.NimbalystApplication
 import com.nimbalyst.app.R
 import com.nimbalyst.app.data.ProjectEntity
 import com.nimbalyst.app.sync.ExecutionHosts
+import com.nimbalyst.app.ui.hostprojects.FolderPickerFlow
 import com.nimbalyst.app.ui.hostprojects.HostProjectsState
+import com.nimbalyst.app.ui.navigation.WorkspaceNavigation
 import com.nimbalyst.app.ui.hostprojects.hostProjectRows
 import com.nimbalyst.app.ui.theme.NimbalystColors
 import com.nimbalyst.app.utils.RelativeTimestamp
@@ -64,6 +69,7 @@ fun ProjectListScreen(
     onOpenProject: (ProjectEntity) -> Unit,
     onOpenSettings: () -> Unit,
     hostDeviceId: String? = null,
+    navigation: WorkspaceNavigation = viewModel(),
     toolbarActions: @Composable RowScope.() -> Unit = {},
 ) {
     val app = LocalContext.current.applicationContext as NimbalystApplication
@@ -78,6 +84,11 @@ fun ProjectListScreen(
     val hostOnline = hostDeviceId != null &&
         connectedDevices.any { it.deviceId == hostDeviceId && ExecutionHosts.isHost(it) && ExecutionHosts.isOnline(it) }
     LaunchedEffect(hostDeviceId, hostOnline) { app.hostProjects.load(hostDeviceId) }
+    var showFolderPicker by rememberSaveable { mutableStateOf(false) }
+    if (showFolderPicker && hostDeviceId != null) {
+        FolderPickerFlow(hostDeviceId = hostDeviceId, navigation = navigation, onClose = { showFolderPicker = false })
+        return
+    }
 
     val projects = remember(hostDeviceId, hostState.items, activeSessions, allProjects) {
         if (hostDeviceId == null) allProjects else hostProjectRows(hostDeviceId, hostState.items, activeSessions)
@@ -100,6 +111,11 @@ fun ProjectListScreen(
                 }
             },
             actions = {
+                if (hostDeviceId != null) {
+                    IconButton(onClick = { showFolderPicker = true }, enabled = hostOnline) {
+                        Icon(Icons.Outlined.FolderOpen, contentDescription = stringResource(R.string.folder_picker_browse))
+                    }
+                }
                 toolbarActions()
             },
             colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
