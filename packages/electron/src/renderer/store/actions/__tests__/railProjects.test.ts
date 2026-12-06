@@ -8,7 +8,7 @@ import {
   openProjectsAtom,
   type OpenProject,
 } from '../../atoms/openProjects';
-import { openFolderAsProject, removeProjectFromRail, switchToProject } from '../railProjects';
+import { addProjectToRailInBackground, openFolderAsProject, removeProjectFromRail, switchToProject } from '../railProjects';
 
 function project(path: string): OpenProject {
   return { path, name: path.split('/').pop() ?? path, openedAt: 0 };
@@ -149,6 +149,57 @@ describe('openFolderAsProject', () => {
     expect(await openFolderAsProject(jotaiStore)).toBeNull();
 
     expect(openWorkspace).not.toHaveBeenCalled();
+    expect(jotaiStore.get(openProjectsAtom)).toHaveLength(1);
+  });
+});
+
+describe('addProjectToRailInBackground', () => {
+  let jotaiStore: ReturnType<typeof createStore>;
+  let invoke: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    jotaiStore = createStore();
+    jotaiStore.set(allowUnlimitedProjectsAtom, false);
+    jotaiStore.set(multiProjectModeAtom, true);
+    jotaiStore.set(openProjectsAtom, [project('/ws/a')]);
+    jotaiStore.set(activeWorkspacePathAtom, '/ws/a');
+    invoke = vi.fn().mockResolvedValue({ success: true });
+    (globalThis as any).window = { electronAPI: { invoke } };
+  });
+
+  it('adds the project to the rail and leaves the visible project alone', async () => {
+    expect(await addProjectToRailInBackground(jotaiStore, '/ws/b')).toBe('added');
+
+    expect(invoke).toHaveBeenCalledWith('workspace:register-additional', { workspacePath: '/ws/b' });
+    expect(jotaiStore.get(openProjectsAtom).map(p => p.path)).toEqual(['/ws/a', '/ws/b']);
+    expect(jotaiStore.get(activeWorkspacePathAtom)).toBe('/ws/a');
+  });
+
+  it('keeps the visible project when the project is already in the rail', async () => {
+    jotaiStore.set(openProjectsAtom, [project('/ws/a'), project('/ws/b')]);
+
+    expect(await addProjectToRailInBackground(jotaiStore, '/ws/b')).toBe('added');
+
+    expect(invoke).not.toHaveBeenCalled();
+    expect(jotaiStore.get(activeWorkspacePathAtom)).toBe('/ws/a');
+  });
+
+  it('reports the cap without registering the project', async () => {
+    const full = Array.from({ length: 8 }, (_, index) => project(`/ws/${index}`));
+    jotaiStore.set(openProjectsAtom, full);
+
+    expect(await addProjectToRailInBackground(jotaiStore, '/ws/new')).toBe('at-cap');
+
+    expect(invoke).not.toHaveBeenCalled();
+    expect(jotaiStore.get(openProjectsAtom)).toHaveLength(8);
+  });
+
+  it('reports an unavailable rail when multi-project mode is off', async () => {
+    jotaiStore.set(multiProjectModeAtom, false);
+
+    expect(await addProjectToRailInBackground(jotaiStore, '/ws/b')).toBe('rail-off');
+
+    expect(invoke).not.toHaveBeenCalled();
     expect(jotaiStore.get(openProjectsAtom)).toHaveLength(1);
   });
 });

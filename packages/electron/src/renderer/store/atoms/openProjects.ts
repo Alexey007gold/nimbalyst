@@ -116,12 +116,13 @@ export const isOpenProjectsAtCapAtom = atom((get) => {
  */
 export const addOpenProjectAtom = atom(
   null,
-  (get, set, project: OpenProject) => {
+  (get, set, project: OpenProject, options: { activate?: boolean } = {}) => {
+    const activate = options.activate !== false;
     const current = get(openProjectsAtom);
 
     const existing = current.find((p) => p.path === project.path);
     if (existing) {
-      set(activeWorkspacePathAtom, existing.path);
+      if (activate) set(activeWorkspacePathAtom, existing.path);
       return true;
     }
 
@@ -130,7 +131,7 @@ export const addOpenProjectAtom = atom(
     }
 
     set(openProjectsAtom, [...current, project]);
-    set(activeWorkspacePathAtom, project.path);
+    if (activate) set(activeWorkspacePathAtom, project.path);
     return true;
   }
 );

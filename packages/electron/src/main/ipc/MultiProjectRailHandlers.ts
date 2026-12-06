@@ -32,6 +32,7 @@ import { notifyContentModeChanged } from '../menu/menuShortcuts';
 import { existsSync, statSync } from 'fs';
 import { safeHandle } from '../utils/ipcRegistry';
 import { registerRailProjectDragHandlers } from './RailProjectDragHandlers';
+import { settleBackgroundRailAdd } from '../window/backgroundRailAdd';
 import {
     getWindowId,
     windowStates,
@@ -153,6 +154,13 @@ function windowsShowingWorkspace(workspacePath: string): Array<[number, BrowserW
 
 export function registerMultiProjectRailHandlers(): void {
     registerRailProjectDragHandlers();
+
+    safeHandle('workspace:add-project-in-background-result', async (_event, data: { requestId: string; outcome: string }) => {
+        if (!data?.requestId || typeof data.outcome !== 'string') {
+            return { success: false, error: 'requestId and outcome required' };
+        }
+        return { success: settleBackgroundRailAdd(data.requestId, data.outcome) };
+    });
 
     safeHandle('workspace:register-additional', async (event, data: { workspacePath: string }) => {
         const { workspacePath } = data;
