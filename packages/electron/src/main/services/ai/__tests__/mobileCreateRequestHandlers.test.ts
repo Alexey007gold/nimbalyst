@@ -1,5 +1,8 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
 
 /**
  * The phone acts on a create response by opening the session id it names. If
@@ -25,12 +28,15 @@ const mocks = vi.hoisted(() => ({
   getPermissionMode: vi.fn((_path: string) => 'ask' as string | null),
   grantWorkspaceTrust: vi.fn(async (_path: string) => {}),
   allWindows: [{ id: 1, isDestroyed: () => false }] as Array<{ id: number; isDestroyed: () => boolean }>,
+  createWindow: vi.fn(),
+  requestQueueDrive: vi.fn(),
+  publishQueueState: vi.fn(async (_sessionId: string) => {}),
 }));
 
 vi.mock('../../../utils/logger', () => ({ logger: { main: mocks.logger, ai: mocks.logger } }));
 vi.mock('../../../utils/store', () => ({ getDefaultAIModel: () => 'claude-code:opus-1m' }));
 vi.mock('../../../window/WindowManager', () => ({
-  createWindow: vi.fn(),
+  createWindow: mocks.createWindow,
   findWindowByWorkspace: mocks.findWindowByWorkspace,
   windowStates: mocks.windowStates,
 }));
@@ -82,6 +88,8 @@ function requestContext(): MobileCreateRequestContext {
     sessionManager: { createSession: mocks.createSession } as never,
     claimRequest: () => true,
     releaseRequest: () => {},
+    requestQueueDrive: mocks.requestQueueDrive,
+    publishQueueState: mocks.publishQueueState,
   };
 }
 
@@ -468,6 +476,59 @@ describe('mobile create-session request handling', () => {
     expect(syncSessionsToIndex).toHaveBeenCalledTimes(2);
     expect(provider.sendCreateSessionResponse).toHaveBeenCalledWith({ requestId: 'req-race', success: true, sessionId: 'session-1' });
     expect(mocks.queuePrompt).toHaveBeenCalledTimes(1);
+  });
+
+  it('publishes the queued depth and asks the host to run the initial prompt, because no open transcript will', async () => {
+    const { provider, captured } = fakeProvider(vi.fn(async () => ({ published: true, publishedSessionIds: ['session-1'] })));
+    registerMobileCreateSessionHandler(provider as never, requestContext());
+
+    await captured.session!({ requestId: 'req-drive', projectId: '/workspace', initialPrompt: 'Do work' });
+
+    expect(mocks.queuePrompt).toHaveBeenCalledTimes(1);
+    expect(mocks.publishQueueState).toHaveBeenCalledWith('session-1');
+    expect(mocks.requestQueueDrive).toHaveBeenCalledWith('session-1', '/workspace');
+    expect(mocks.queuePrompt.mock.invocationCallOrder[0]).toBeLessThan(mocks.requestQueueDrive.mock.invocationCallOrder[0]);
+  });
+
+  it('answers a project id this computer could not decrypt with that reason, not a missing folder', async () => {
+    const { provider, captured } = fakeProvider(vi.fn());
+    registerMobileCreateSessionHandler(provider as never, requestContext());
+
+    await captured.session!({ requestId: 'req-unreadable', projectId: 'unknown', initialPrompt: 'Do work' });
+
+    expect(provider.sendCreateSessionResponse).toHaveBeenCalledWith({
+      requestId: 'req-unreadable',
+      success: false,
+      error: expect.stringMatching(/could not read the folder/i),
+    });
+    expect(mocks.createWindow).not.toHaveBeenCalled();
+    expect(mocks.createSession).not.toHaveBeenCalled();
+    expect(mocks.queuePrompt).not.toHaveBeenCalled();
+  });
+
+  it('does not drive the queue when the session was created without a prompt', async () => {
+    const { provider, captured } = fakeProvider(vi.fn(async () => ({ published: true, publishedSessionIds: ['session-1'] })));
+    registerMobileCreateSessionHandler(provider as never, requestContext());
+
+    await captured.session!({ requestId: 'req-no-prompt', projectId: '/workspace' });
+
+    expect(mocks.requestQueueDrive).not.toHaveBeenCalled();
+  });
+
+  it('opens a project that has no window showing that project, not the saved rail of another window', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'remote-create-'));
+    mocks.findWindowByWorkspace.mockReturnValue(undefined);
+    mocks.createWindow.mockReturnValue({
+      isDestroyed: () => false,
+      webContents: { send: vi.fn(), once: (_event: string, callback: () => void) => callback() },
+    });
+    const { provider, captured } = fakeProvider(vi.fn(async () => ({ published: true, publishedSessionIds: ['session-1'] })));
+    registerMobileCreateSessionHandler(provider as never, requestContext());
+
+    await captured.session!({ requestId: 'req-window', projectId: folder });
+
+    expect(mocks.createWindow).toHaveBeenCalledTimes(1);
+    expect(mocks.createWindow).toHaveBeenCalledWith(false, true, folder, undefined, { restorePreviousProjects: false });
   });
 
   it.each(['personal-sync writes withheld', 'index transport not connected; publish queued until reconnect'])('reports unpublished creation without running its prompt: %s', async reason => {

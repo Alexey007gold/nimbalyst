@@ -29,6 +29,10 @@ export interface MobileCreateRequestContext {
   claimRequest(requestId: string): boolean;
   /** Release the claim once the work has settled. */
   releaseRequest(requestId: string): void;
+  /** Ask the host to run the session's queued prompts without an open transcript. */
+  requestQueueDrive(sessionId: string, workspacePath: string): void;
+  /** Mirror the session's pending queue into the sync index. */
+  publishQueueState(sessionId: string): Promise<void>;
 }
 
 /** Bulk-publish reason when a newer publication of the same row landed during encryption. */
@@ -119,6 +123,9 @@ function creationUnavailable(provider: SyncProvider): string | null {
   return null;
 }
 
+const UNREADABLE_PROJECT_ID = 'unknown';
+const UNREADABLE_PROJECT_ERROR = 'This computer could not read the folder in the request. Check that both computers use the same sync key, then try again.';
+
 const UNTRUSTED_FOLDER_ERRORS: Partial<Record<TrustOutcome, string>> = {
   declined: 'The folder was not trusted on the host.',
   'timed-out': 'Timed out waiting for trust approval for this folder.',
@@ -200,6 +207,12 @@ export function registerMobileCreateSessionHandler(
         return;
       }
 
+      if (request.projectId === UNREADABLE_PROJECT_ID) {
+        logger.main.error('[MobileSync] Create request project id could not be decrypted on this computer:', request.requestId);
+        await respond({ requestId: request.requestId, success: false, error: UNREADABLE_PROJECT_ERROR });
+        return;
+      }
+
       // Find the window that matches this project's workspace path
       let targetWindow: BrowserWindow | undefined;
       let workspacePath: string | undefined;
@@ -218,7 +231,7 @@ export function registerMobileCreateSessionHandler(
         // request.projectId should be a workspace path - check if it exists on disk
         if (fs.existsSync(request.projectId)) {
           logger.main.info('[MobileSync] Opening workspace for mobile session creation:', request.projectId);
-          const newWindow = createWindow(false, true, request.projectId);
+          const newWindow = createWindow(false, true, request.projectId, undefined, { restorePreviousProjects: false });
 
           // Wait for the window to finish loading
           await new Promise<void>((resolve) => {
@@ -357,6 +370,9 @@ export function registerMobileCreateSessionHandler(
             workspacePath
           });
         }
+
+        await ctx.publishQueueState(session.id);
+        ctx.requestQueueDrive(session.id, workspacePath);
       }
     } catch (error) {
       logger.main.error('[MobileSync] Failed to create session from mobile:', error);

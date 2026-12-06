@@ -83,6 +83,9 @@ export class MobileSyncHandler {
         return true;
       },
       releaseRequest: (requestId) => this.releaseMobileRequestAfterGrace(requestId),
+      requestQueueDrive: (sessionId, workspacePath) =>
+        this.ctx.requestQueueDrive(sessionId, workspacePath, 'mobile-index'),
+      publishQueueState: (sessionId) => this.ctx.publishQueueStateToSync(sessionId),
     };
   }
 
