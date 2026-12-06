@@ -69,7 +69,9 @@ export function FolderBrowser({ hostDeviceId }: { hostDeviceId: string }) {
           Only the first {result.entries.length} folders are shown.
         </div>
       )}
-      {loading && <div className="text-[12px] text-nim-faint">Loading...</div>}
+      <div className="remote-folder-browser-status h-4 text-[12px] leading-4 text-nim-faint" aria-live="polite">
+        {loading ? 'Loading...' : null}
+      </div>
       {result && result.roots.length > 0 && (
         <div className="flex flex-wrap gap-1">
           {result.roots.map((root) => (
