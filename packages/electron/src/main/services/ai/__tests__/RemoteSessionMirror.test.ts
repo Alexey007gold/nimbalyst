@@ -444,6 +444,16 @@ describe('machine and project keyed remote control', () => {
     expect(f.controlListeners.size).toBe(0);
   });
 
+  it('createInProject sends the effort level and thinking mode the caller chose', async () => {
+    const f = fixture(); onlineDesktop(f);
+    const pending = f.mirror.createInProject(hostRef, { prompt: 'go', model: 'claude-code:opus', effortLevel: 'max', thinkingMode: 'disabled' });
+    await vi.waitFor(() => expect(f.provider.sendCreateSessionRequest).toHaveBeenCalled());
+    const request = f.provider.sendCreateSessionRequest.mock.calls[0][0];
+    expect(request).toMatchObject({ effortLevel: 'max', thinkingMode: 'disabled' });
+    f.createResponse({ requestId: request.requestId, success: true, sessionId: 'created' });
+    await expect(pending).resolves.toBe('created');
+  });
+
   it('createInProject rejects when the host is offline', async () => {
     const f = fixture();
     f.provider.getConnectedDevices.mockReturnValue([{ deviceId: 'sandbox-1', type: 'desktop', isOnline: false }] as never);

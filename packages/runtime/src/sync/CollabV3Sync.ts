@@ -2407,6 +2407,8 @@ export function createCollabV3Sync(config: SyncConfig): SyncProvider {
               provider: message.request.provider,
               model: message.request.model,
               agentRole: message.request.agentRole,
+              effortLevel: message.request.effortLevel,
+              thinkingMode: message.request.thinkingMode,
               targetDeviceId: message.targetDeviceId,
               timestamp: message.request.timestamp,
               receiptGeneration,
@@ -3960,6 +3962,8 @@ export function createCollabV3Sync(config: SyncConfig): SyncProvider {
           provider: request.provider,
           model: request.model,
           agentRole: request.agentRole,
+          effortLevel: request.effortLevel,
+          thinkingMode: request.thinkingMode,
           timestamp: request.timestamp,
         };
 

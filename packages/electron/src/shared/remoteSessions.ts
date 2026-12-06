@@ -16,6 +16,14 @@ export interface RemoteProjectRef {
   projectId: string;
 }
 
+export interface RemoteSessionCreateOptions {
+  prompt?: string;
+  provider?: string;
+  model?: string;
+  effortLevel?: string;
+  thinkingMode?: string;
+}
+
 export interface RemoteTrustRequest {
   requestId: string;
   hostDeviceId: string;

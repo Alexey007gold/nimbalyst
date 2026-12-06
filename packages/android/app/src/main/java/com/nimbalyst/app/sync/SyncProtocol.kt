@@ -130,6 +130,8 @@ data class EncryptedCreateSessionRequest(
     val model: String? = null,
     val agentRole: String? = null,
     val timestamp: Long,
+    val effortLevel: String? = null,
+    val thinkingMode: String? = null,
 )
 
 data class CreateWorktreeRequestMessage(

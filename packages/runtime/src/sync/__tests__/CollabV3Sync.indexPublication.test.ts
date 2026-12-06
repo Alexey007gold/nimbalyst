@@ -616,6 +616,24 @@ describe('CollabV3 index publication gate', () => {
     provider.disconnectAll();
   });
 
+  it('sends the effort level and thinking mode a create request names as plaintext request fields', async () => {
+    const { provider, indexSocket } = await createConnectedProvider();
+
+    await provider.sendCreateSessionRequest!({
+      requestId: 'req-reasoning',
+      projectId: '/workspace',
+      effortLevel: 'max',
+      thinkingMode: 'disabled',
+      timestamp: 1_000,
+    });
+
+    const sent = indexSocket.send.mock.calls
+      .map(([payload]) => JSON.parse(payload as string))
+      .find((message) => message.type === 'createSessionRequest');
+    expect(sent.request).toMatchObject({ requestId: 'req-reasoning', effortLevel: 'max', thinkingMode: 'disabled' });
+    provider.disconnectAll();
+  });
+
   /**
    * The mobile create-session ack is only honest if the publish it waits on
    * reports what actually happened. A queued batch is NOT a published one.

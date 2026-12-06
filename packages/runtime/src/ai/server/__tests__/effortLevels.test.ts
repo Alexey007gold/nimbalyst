@@ -4,6 +4,8 @@ import {
   DEFAULT_THINKING_MODE,
   clampEffortLevel,
   getAvailableEffortLevels,
+  isEffortLevel,
+  isThinkingMode,
   parseThinkingMode,
   resolveEffortCeiling,
   resolveEffortLevel,
@@ -268,5 +270,14 @@ describe('collectModelEffortDefaults', () => {
       lmstudio: { enabled: false },
       broken: null,
     })).toEqual({ 'claude-code:sonnet': 'high', 'openai-codex:gpt-6.2-sol': 'ultra' });
+  });
+});
+
+describe('isEffortLevel and isThinkingMode', () => {
+  it('accept only the known values', () => {
+    expect(['low', 'medium', 'high', 'xhigh', 'max', 'ultra'].every(isEffortLevel)).toBe(true);
+    expect(['turbo', '', 5, null, undefined].some(isEffortLevel)).toBe(false);
+    expect(['enabled', 'disabled'].every(isThinkingMode)).toBe(true);
+    expect(['on', '', 1, null, undefined].some(isThinkingMode)).toBe(false);
   });
 });

@@ -23,6 +23,8 @@ vi.mock('../../UnifiedAI/AIInput', async () => {
           <textarea aria-label="Message" value={props.value} onChange={(event) => props.onChange(event.target.value)} />
           <span>Model {props.currentModel}</span>
           <button type="button" onClick={() => props.onModelChange?.('claude-code:sonnet')}>Pick Sonnet</button>
+          <button type="button" onClick={() => props.onEffortLevelChange?.('max')}>Pick max effort</button>
+          <button type="button" onClick={() => props.onThinkingModeChange?.('disabled')}>Turn thinking off</button>
           <button type="button" disabled={props.disabled} onClick={() => props.onSend(props.value)}>Send</button>
         </div>
       );
@@ -43,7 +45,7 @@ import {
   remoteProjectSessionsAtom,
   selectedRemoteProjectSessionAtom,
 } from '../../../store/atoms/remoteProjects';
-import { agentModeSettingsAtom } from '../../../store/atoms/appSettings';
+import { agentModeSettingsAtom, developerFeatureSettingsAtom } from '../../../store/atoms/appSettings';
 import {
   acquireRemoteProjectSession,
   initRemoteProjectViewListeners,
@@ -262,7 +264,7 @@ describe('RemoteProjectSessions', () => {
   });
 
   it('New session passes the composer provider and model and shows the pending state until the host answers', async () => {
-    appStore.set(agentModeSettingsAtom, (previous) => ({ ...previous, defaultModel: 'openai-codex:gpt-5' }));
+    appStore.set(agentModeSettingsAtom, (previous) => ({ ...previous, defaultModel: 'openai-codex:gpt-5', defaultThinkingMode: 'enabled' }));
     let finishCreate: (id: string) => void = () => {};
     invoke.mockImplementation((channel: string) => {
       if (channel === 'ai:remoteProjectSessions') return Promise.resolve([]);
@@ -281,6 +283,8 @@ describe('RemoteProjectSessions', () => {
       prompt: 'Profile the renderer',
       provider: 'claude-code',
       model: 'claude-code:sonnet',
+      effortLevel: expect.any(String),
+      thinkingMode: 'enabled',
     }));
     expect((screen.getByRole('button', { name: 'New session' }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole('button', { name: 'Start session' }) as HTMLButtonElement).disabled).toBe(true);
@@ -308,6 +312,52 @@ describe('RemoteProjectSessions', () => {
     mount(<RemoteProjectSessions projectRef={ref} />);
     fireEvent.click(await screen.findByRole('button', { name: 'New session' }));
     expect(inputProps.current?.currentModel).toBe('claude-code:sonnet');
+  });
+
+  it('a new remote session pre-selects effort and thinking mode from the saved defaults, like a local one', async () => {
+    appStore.set(agentModeSettingsAtom, (previous) => ({
+      ...previous, defaultModel: 'claude-code:opus-5', defaultEffortLevel: 'low', lastEffortByModel: {}, defaultThinkingMode: 'disabled',
+    }));
+    appStore.set(developerFeatureSettingsAtom, (previous) => ({ ...previous, developerMode: true }));
+    invoke.mockImplementation(async (channel: string) => (channel === 'ai:remoteProjectSessions' ? [] : undefined));
+    mount(<RemoteProjectSessions projectRef={ref} />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'New session' }));
+
+    expect(inputProps.current).toMatchObject({
+      effortLevel: 'low',
+      showEffortLevel: true,
+      thinkingMode: 'disabled',
+      showThinkingToggle: true,
+    });
+
+    appStore.set(developerFeatureSettingsAtom, (previous) => ({ ...previous, developerMode: false }));
+    await waitFor(() => expect(inputProps.current?.showThinkingToggle).toBe(false));
+  });
+
+  it('effort and thinking mode picked for a new remote session are remembered and sent with the request', async () => {
+    appStore.set(agentModeSettingsAtom, (previous) => ({
+      ...previous, defaultModel: 'claude-code:opus-5', defaultEffortLevel: 'high', lastEffortByModel: {}, defaultThinkingMode: 'enabled',
+    }));
+    invoke.mockImplementation(async (channel: string) => (channel === 'ai:remoteProjectSessions' ? [] : undefined));
+    mount(<RemoteProjectSessions projectRef={ref} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'New session' }));
+
+    fireEvent.click(screen.getByText('Pick max effort'));
+    fireEvent.click(screen.getByText('Turn thinking off'));
+
+    expect(appStore.get(agentModeSettingsAtom)).toMatchObject({ defaultEffortLevel: 'max', defaultThinkingMode: 'disabled' });
+    expect(invoke).toHaveBeenCalledWith('settings:record-effort-choice', 'max', 'claude-code:opus-5');
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Profile the renderer' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Start session' }));
+
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('ai:createRemoteProjectSession', ref, {
+      prompt: 'Profile the renderer',
+      provider: 'claude-code',
+      model: 'claude-code:opus-5',
+      effortLevel: 'max',
+      thinkingMode: 'disabled',
+    }));
   });
 
   it('shows the error text when creating a session fails', async () => {

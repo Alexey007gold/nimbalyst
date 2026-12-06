@@ -22,7 +22,7 @@ import { createEncryptedControlChannel, type EncryptedControlChannel } from './e
 import { getControlChannelKey } from '../sync/controlChannelKey';
 
 type IndexEntry = NonNullable<Awaited<ReturnType<NonNullable<SyncProvider['fetchIndex']>>>>['sessions'][number];
-import type { RemoteProjectRef, RemoteSessionSnapshot, RemoteTrustRequest } from '../../../shared/remoteSessions';
+import type { RemoteProjectRef, RemoteSessionCreateOptions, RemoteSessionSnapshot, RemoteTrustRequest } from '../../../shared/remoteSessions';
 import { aesGcmDecrypt } from '@nimbalyst/runtime/sync/aesGcm';
 import { keyFingerprint } from '@nimbalyst/runtime/sync/keyFingerprint';
 export type { RemoteProjectRef, RemoteSessionSnapshot, RemoteTrustRequest } from '../../../shared/remoteSessions';
@@ -633,7 +633,7 @@ export class RemoteSessionMirror {
     return parseDirectoryResult(payload, requestId);
   }
 
-  async createInProject(ref: RemoteProjectRef, options: { prompt?: string; provider?: string; model?: string } = {}): Promise<string> {
+  async createInProject(ref: RemoteProjectRef, options: RemoteSessionCreateOptions = {}): Promise<string> {
     assertRef(ref);
     const provider = this.provider;
     const host = ref.hostDeviceId;
@@ -679,7 +679,8 @@ export class RemoteSessionMirror {
       arm(CREATE_TIMEOUT_MS);
       provider.sendCreateSessionRequest!({
         requestId, projectId: ref.projectId, targetDeviceId: host, provider: options.provider,
-        model: options.model, initialPrompt: options.prompt, timestamp: Date.now(),
+        model: options.model, effortLevel: options.effortLevel, thinkingMode: options.thinkingMode,
+        initialPrompt: options.prompt, timestamp: Date.now(),
       }).catch(error => cancel(error));
     });
   }

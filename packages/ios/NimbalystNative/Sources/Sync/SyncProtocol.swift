@@ -562,6 +562,8 @@ struct EncryptedCreateSessionRequest: Codable {
     let agentRole: String?
     let timestamp: Int
     var targetDeviceId: String? = nil
+    var effortLevel: String? = nil
+    var thinkingMode: String? = nil
 }
 
 // MARK: - Worktree Creation Request

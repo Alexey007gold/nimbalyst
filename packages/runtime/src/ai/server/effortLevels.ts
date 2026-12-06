@@ -195,6 +195,14 @@ export const DEFAULT_THINKING_MODE: ThinkingMode = 'enabled';
 const VALID_EFFORT_LEVELS = new Set<string>(['low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
 const VALID_THINKING_MODES = new Set<string>(['enabled', 'disabled']);
 
+export function isEffortLevel(value: unknown): value is EffortLevel {
+  return typeof value === 'string' && VALID_EFFORT_LEVELS.has(value);
+}
+
+export function isThinkingMode(value: unknown): value is ThinkingMode {
+  return typeof value === 'string' && VALID_THINKING_MODES.has(value);
+}
+
 /**
  * Validate and return a valid EffortLevel, or the default if invalid.
  */

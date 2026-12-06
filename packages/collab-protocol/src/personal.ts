@@ -182,6 +182,10 @@ export interface EncryptedCreateSessionRequest {
   model?: string;
   /** Agent role (e.g., "meta-agent", "standard"). Plaintext - no encryption needed. */
   agentRole?: string;
+  /** Effort level the requester chose ("low" to "ultra"). Plaintext. Hosts ignore values they do not know. */
+  effortLevel?: string;
+  /** Thinking mode the requester chose ("enabled" or "disabled"). Plaintext. Hosts ignore values they do not know. */
+  thinkingMode?: string;
   timestamp: number;
 }
 

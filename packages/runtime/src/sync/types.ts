@@ -957,6 +957,10 @@ export interface CreateSessionRequest {
   model?: string;
   /** Agent role (e.g., "meta-agent", "standard"). Falls back to "standard" if omitted. */
   agentRole?: string;
+  /** Effort level the requester chose. Falls back to the host's default if omitted or unknown. */
+  effortLevel?: string;
+  /** Thinking mode the requester chose. Falls back to the host's default if omitted or unknown. */
+  thinkingMode?: string;
   /** Execute on this host only. Absent preserves legacy untargeted routing. */
   targetDeviceId?: string;
   /** Timestamp when request was created */

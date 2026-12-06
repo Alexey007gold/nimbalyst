@@ -1,6 +1,7 @@
 import type { BrowserWindow } from 'electron';
 import * as fs from 'fs';
 import { basename } from 'path';
+import { isEffortLevel, isThinkingMode } from '@nimbalyst/runtime/ai/server/effortLevels';
 import { logger } from '../../utils/logger';
 import { addToRecentItems, getDefaultAIModel } from '../../utils/store';
 import { createWindow, findWindowByWorkspace } from '../../window/WindowManager';
@@ -123,6 +124,13 @@ function creationUnavailable(provider: SyncProvider): string | null {
   if (gate?.state === 'unverified') return 'The desktop is checking session sync. Try again when it is ready.';
   if (provider.isIndexReady?.() === false) return 'The desktop is disconnected from session sync. Reconnect before trying again.';
   return null;
+}
+
+function requestedReasoningMetadata(request: { effortLevel?: string; thinkingMode?: string }): Record<string, unknown> | undefined {
+  const metadata: Record<string, unknown> = {};
+  if (isEffortLevel(request.effortLevel)) metadata.effortLevel = request.effortLevel;
+  if (isThinkingMode(request.thinkingMode)) metadata.thinkingMode = request.thinkingMode;
+  return Object.keys(metadata).length > 0 ? metadata : undefined;
 }
 
 const UNREADABLE_PROJECT_ID = 'unknown';
@@ -281,6 +289,7 @@ export function registerMobileCreateSessionHandler(
       const { AISessionsRepository } = await import('@nimbalyst/runtime/storage/repositories/AISessionsRepository');
       const parent = request.parentSessionId ? await AISessionsRepository.get(request.parentSessionId) : null;
       if (request.parentSessionId && (!parent || parent.workspacePath !== workspacePath)) throw new Error('Parent session is not in this workspace');
+      const reasoningMetadata = requestedReasoningMetadata(request);
       const session = await ctx.sessionManager.createSession(
         resolvedProvider,        // provider - from mobile or default
         undefined,               // documentContext
@@ -294,7 +303,7 @@ export function registerMobileCreateSessionHandler(
         parent?.worktreeId ? workspacePath : undefined,
         resolvedAgentRole,
         request.parentSessionId ?? null,
-        undefined,
+        reasoningMetadata,
         request.parentSessionId ?? null
       );
       await stampSessionHost(session.id, hostDeviceId);
@@ -303,7 +312,9 @@ export function registerMobileCreateSessionHandler(
       logger.main.info('[MobileSync] Created session for mobile request:', {
         requestId: request.requestId,
         sessionId: session.id,
-        workspacePath
+        workspacePath,
+        effortLevel: reasoningMetadata?.effortLevel,
+        thinkingMode: reasoningMetadata?.thinkingMode,
       });
 
       // parentSessionId must be present here -- syncSessionsToIndex builds a

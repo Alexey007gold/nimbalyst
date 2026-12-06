@@ -115,9 +115,9 @@ describe('remote machine controller IPC validation', () => {
     expect(mirror.listProject).toHaveBeenCalledWith(ref);
   });
 
-  it('ai:createRemoteProjectSession forwards prompt, provider and model and returns the session id', async () => {
+  it('ai:createRemoteProjectSession forwards prompt, provider, model, effort level and thinking mode and returns the session id', async () => {
     mirror.createInProject.mockResolvedValue('new-session');
-    const options = { prompt: 'go', provider: 'claude-code', model: 'sonnet' };
+    const options = { prompt: 'go', provider: 'claude-code', model: 'sonnet', effortLevel: 'max', thinkingMode: 'disabled' };
     expect(await call('ai:createRemoteProjectSession', ref, options)).toBe('new-session');
     expect(mirror.createInProject).toHaveBeenCalledWith(ref, options);
     await call('ai:createRemoteProjectSession', ref, undefined);
@@ -136,6 +136,8 @@ describe('remote machine controller IPC validation', () => {
   it('ai:createRemoteProjectSession rejects non-string option values and non-object options', async () => {
     await expect(call('ai:createRemoteProjectSession', ref, { prompt: 5 })).rejects.toThrow(/prompt/i);
     await expect(call('ai:createRemoteProjectSession', ref, { model: {} })).rejects.toThrow(/model/i);
+    await expect(call('ai:createRemoteProjectSession', ref, { effortLevel: 3 })).rejects.toThrow(/effortLevel/i);
+    await expect(call('ai:createRemoteProjectSession', ref, { thinkingMode: false })).rejects.toThrow(/thinkingMode/i);
     await expect(call('ai:createRemoteProjectSession', ref, 'go')).rejects.toThrow(/options/i);
     expect(mirror.createInProject).not.toHaveBeenCalled();
   });

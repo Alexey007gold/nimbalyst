@@ -180,6 +180,33 @@ describe('mobile create-session request handling', () => {
     expect(provider.sendCreateSessionResponse).toHaveBeenCalledWith({ requestId: 'trusted-folder', success: true, sessionId: 'session-1' });
   });
 
+  it('stores the effort level and thinking mode the other desktop chose as the session metadata', async () => {
+    const { provider, captured } = fakeProvider(vi.fn(async () => ({ published: true, publishedSessionIds: ['session-1'] })));
+    registerMobileCreateSessionHandler(provider as never, requestContext());
+
+    await captured.session!({ requestId: 'req-reasoning', projectId: '/workspace', effortLevel: 'max', thinkingMode: 'disabled' });
+
+    expect(mocks.createSession.mock.calls[0][12]).toEqual({ effortLevel: 'max', thinkingMode: 'disabled' });
+  });
+
+  it('creates the session without metadata when the request names no effort level or thinking mode', async () => {
+    const { provider, captured } = fakeProvider(vi.fn(async () => ({ published: true, publishedSessionIds: ['session-1'] })));
+    registerMobileCreateSessionHandler(provider as never, requestContext());
+
+    await captured.session!({ requestId: 'req-no-reasoning', projectId: '/workspace' });
+
+    expect(mocks.createSession.mock.calls[0][12]).toBeUndefined();
+  });
+
+  it('ignores an effort level or thinking mode this build does not know instead of storing it', async () => {
+    const { provider, captured } = fakeProvider(vi.fn(async () => ({ published: true, publishedSessionIds: ['session-1'] })));
+    registerMobileCreateSessionHandler(provider as never, requestContext());
+
+    await captured.session!({ requestId: 'req-bad-reasoning', projectId: '/workspace', effortLevel: 'turbo', thinkingMode: 'sometimes' });
+
+    expect(mocks.createSession.mock.calls[0][12]).toBeUndefined();
+  });
+
   it('an untrusted folder waits for the trust decision and creates the session once after trust', async () => {
     mocks.getPermissionMode.mockReturnValue(null);
     const { provider, captured, answerTrust } = fakeProvider(vi.fn(async () => ({ published: true, publishedSessionIds: ['session-1'] })));

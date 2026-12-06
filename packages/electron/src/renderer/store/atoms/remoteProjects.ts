@@ -3,7 +3,7 @@ import { atomFamily } from '../debug/atomFamilyRegistry';
 import type { DeviceInfo } from '@nimbalyst/runtime/sync/types';
 import type { HostDirectoryResult, HostProject, WorkspaceTrustChoice } from '@nimbalyst/collab-protocol';
 import type { SessionMeta } from '@nimbalyst/runtime/ai/adapters/sessionStore';
-import type { RemoteProjectRef, RemoteTrustRequest } from '../../../shared/remoteSessions';
+import type { RemoteProjectRef, RemoteSessionCreateOptions, RemoteTrustRequest } from '../../../shared/remoteSessions';
 
 export interface RemoteProjectSessionsState {
   sessions: SessionMeta[];
@@ -14,12 +14,6 @@ export interface RemoteProjectSessionsState {
 export interface RemoteSessionCreateState {
   pending: boolean;
   error: string | null;
-}
-
-export interface RemoteSessionCreateOptions {
-  prompt?: string;
-  provider?: string;
-  model?: string;
 }
 
 export interface RemoteProjectsState {
@@ -183,6 +177,8 @@ function definedOptions(options: RemoteSessionCreateOptions): RemoteSessionCreat
   if (prompt) result.prompt = options.prompt;
   if (options.provider) result.provider = options.provider;
   if (options.model) result.model = options.model;
+  if (options.effortLevel) result.effortLevel = options.effortLevel;
+  if (options.thinkingMode) result.thinkingMode = options.thinkingMode;
   return result;
 }
 
