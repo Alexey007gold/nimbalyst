@@ -193,6 +193,23 @@ class WorkspaceTrustControllerTest {
     }
 
     @Test
+    fun `a second create's prompt waits behind the first and neither is lost`() = runTest(UnconfinedTestDispatcher()) {
+        pendingHosts["req-2"] = "mac"
+        val controller = controller()
+        bus.publish(request())
+        bus.publish(request(payload = body(requestId = "req-2")))
+
+        assertEquals("req-1", controller.pending.value!!.requestId)
+        assertEquals(2, sent.count { it.messageType == "workspace-trust-ack" })
+
+        assertTrue(controller.respond("req-1", "ask-every-time").isSuccess)
+        assertEquals("req-2", controller.pending.value!!.requestId)
+
+        assertTrue(controller.respond("req-2", null).isSuccess)
+        assertNull(controller.pending.value)
+    }
+
+    @Test
     fun `a failed ack drops the prompt because the host will fail the create itself`() = runTest(UnconfinedTestDispatcher()) {
         sendResult = Result.failure(IllegalStateException("The desktop is not connected."))
         val controller = controller()

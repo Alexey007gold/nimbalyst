@@ -28,6 +28,7 @@
     <string name="projects_empty_title">No Projects</string>
     <string name="projects_empty">Projects will appear here once synced from the desktop app.</string>
     <string name="projects_other_or_older">Other or older</string>
+    <string name="projects_open_on_computer">Open on the computer</string>
     <string name="trust_title">Trust %1$s?</string>
     <string name="trust_message">The desktop app is asking whether to trust this folder before it starts your session.</string>
     <string name="trust_confirm">Trust</string>

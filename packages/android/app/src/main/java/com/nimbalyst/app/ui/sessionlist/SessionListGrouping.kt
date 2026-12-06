@@ -113,6 +113,9 @@ object SessionListGrouping {
         return true
     }
 
+    fun unattributedGroups(sessions: List<SessionEntity>, filter: SessionListFilter): List<Group> =
+        buildGroups(sessions, filter.copy(scope = HostScope.Unattributed)).map { it.copy(key = "other/${it.key}") }
+
     /** Group every visible session. Phase filtering and ordering happen here too. */
     fun buildGroups(sessions: List<SessionEntity>, filter: SessionListFilter): List<Group> {
         val visible = sessions.filter { isVisible(it, filter) }
