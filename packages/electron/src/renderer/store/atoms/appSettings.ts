@@ -438,6 +438,7 @@ export type PreferredTerminalShell = 'auto' | 'pwsh' | 'powershell' | 'git-bash'
 
 export interface AdvancedSettings {
   releaseChannel: ReleaseChannel;
+  autoUpdatesEnabled: boolean;
   analyticsEnabled: boolean;
   extensionDevToolsEnabled: boolean;
   walkthroughsEnabled: boolean;
@@ -472,6 +473,7 @@ export interface AdvancedSettings {
  */
 const defaultAdvancedSettings: AdvancedSettings = {
   releaseChannel: 'stable',
+  autoUpdatesEnabled: true,
   analyticsEnabled: true,
   extensionDevToolsEnabled: false,
   walkthroughsEnabled: true,
@@ -541,6 +543,9 @@ function scheduleAdvancedPersist(
       switch (key) {
         case 'releaseChannel':
           await window.electronAPI.invoke('release-channel:set', settingsToPersist.releaseChannel);
+          break;
+        case 'autoUpdatesEnabled':
+          await window.electronAPI.invoke('auto-updates:set', settingsToPersist.autoUpdatesEnabled);
           break;
         case 'analyticsEnabled':
           await window.electronAPI.invoke('analytics:set-enabled', settingsToPersist.analyticsEnabled);
@@ -758,9 +763,10 @@ export async function initAdvancedSettings(): Promise<AdvancedSettings> {
   }
 
   try {
-    const [channel, analyticsEnabled, extensionDevToolsEnabled, walkthroughState, maxHeapSizeMB, alphaFeatures, betaFeatures, enableAllBetaFeatures, customPathDirs, spellcheckEnabled, showDirectChatProviders, historyMaxAgeDays, historyMaxSnapshots, preferredTerminalShell, chatSendKey] =
+    const [channel, autoUpdatesEnabled, analyticsEnabled, extensionDevToolsEnabled, walkthroughState, maxHeapSizeMB, alphaFeatures, betaFeatures, enableAllBetaFeatures, customPathDirs, spellcheckEnabled, showDirectChatProviders, historyMaxAgeDays, historyMaxSnapshots, preferredTerminalShell, chatSendKey] =
       await Promise.all([
         window.electronAPI.invoke('release-channel:get'),
+        window.electronAPI.invoke('auto-updates:get'),
         window.electronAPI.invoke('analytics:is-enabled'),
         window.electronAPI.extensionDevTools.isEnabled(),
         window.electronAPI.invoke('walkthroughs:get-state'),
@@ -784,6 +790,7 @@ export async function initAdvancedSettings(): Promise<AdvancedSettings> {
 
     return {
       releaseChannel: channel ?? 'stable',
+      autoUpdatesEnabled: autoUpdatesEnabled ?? true,
       analyticsEnabled: analyticsEnabled ?? true,
       extensionDevToolsEnabled: extensionDevToolsEnabled ?? false,
       walkthroughsEnabled: walkthroughState?.enabled ?? true,

@@ -3,7 +3,7 @@ import { app, BrowserWindow, dialog } from 'electron';
 import log from 'electron-log/main';
 import * as fs from 'fs';
 import * as path from 'path';
-import { getReleaseChannel, store } from '../utils/store';
+import { getAutoUpdatesEnabled, getReleaseChannel, store } from '../utils/store';
 import { safeHandle, safeOn } from '../utils/ipcRegistry';
 import { AnalyticsService } from './analytics/AnalyticsService';
 import { boundedAnalyticsShutdown } from './analytics/boundedAnalyticsShutdown';
@@ -94,7 +94,7 @@ export class AutoUpdaterService {
     // manual "Check for Updates" trigger download immediately, then surface a
     // single "Ready to install" toast. Per maintainer direction on #327.
     autoUpdater.autoDownload = true;
-    autoUpdater.autoInstallOnAppQuit = true;
+    this.applyAutomaticUpdatePolicy();
 
     // electron-updater's stock Authenticode check times out at 20s, which a
     // freshly downloaded installer can exceed while Defender scans it.
@@ -707,13 +707,32 @@ export class AutoUpdaterService {
 
     // Initial check after 30 seconds
     setTimeout(() => {
-      this.checkForUpdates();
+      this.runBackgroundCheck();
     }, 30000);
 
     // Set up periodic checks
     this.updateCheckInterval = setInterval(() => {
-      this.checkForUpdates();
+      this.runBackgroundCheck();
     }, intervalMinutes * 60 * 1000);
+  }
+
+  private applyAutomaticUpdatePolicy() {
+    autoUpdater.autoInstallOnAppQuit = getAutoUpdatesEnabled();
+  }
+
+  private runBackgroundCheck() {
+    if (!getAutoUpdatesEnabled()) {
+      log.info('Automatic update checks are turned off; skipping background check');
+      return;
+    }
+    this.checkForUpdates();
+  }
+
+  public onAutomaticUpdatesSettingChanged() {
+    this.applyAutomaticUpdatePolicy();
+    if (getAutoUpdatesEnabled() && app.isPackaged) {
+      this.runBackgroundCheck();
+    }
   }
 
   public stopAutoUpdateCheck() {

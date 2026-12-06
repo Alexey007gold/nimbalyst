@@ -17,6 +17,7 @@ import {
     getCompletionSoundCustomPath, setCompletionSoundCustomPath,
     getCompletionSoundVolume, setCompletionSoundVolume,
     getReleaseChannel, setReleaseChannel, ReleaseChannel,
+    getAutoUpdatesEnabled, setAutoUpdatesEnabled,
     getRecentItems,
     getDefaultAIModel, setDefaultAIModel,
     getDefaultEffortLevel, setDefaultEffortLevel, getLastEffortByModel, recordEffortChoice,
@@ -578,6 +579,16 @@ export function registerSettingsHandlers() {
         // Reconfigure auto-updater with new channel
         autoUpdaterService.reconfigureFeedURL();
         logger.store.info(`[SettingsHandlers] Release channel changed to ${channel}, auto-updater reconfigured`);
+    });
+
+    safeHandle('auto-updates:get', () => {
+        return getAutoUpdatesEnabled();
+    });
+
+    safeHandle('auto-updates:set', (_event, enabled: boolean) => {
+        setAutoUpdatesEnabled(enabled === true);
+        autoUpdaterService.onAutomaticUpdatesSettingChanged();
+        logger.store.info(`[SettingsHandlers] Automatic updates ${enabled === true ? 'enabled' : 'disabled'}`);
     });
 
     // Alpha feature flags

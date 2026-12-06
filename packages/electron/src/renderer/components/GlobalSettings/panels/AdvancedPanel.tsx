@@ -186,6 +186,7 @@ export function AdvancedPanel() {
 
   const {
     releaseChannel,
+    autoUpdatesEnabled,
     analyticsEnabled,
     extensionDevToolsEnabled,
     walkthroughsEnabled,
@@ -443,6 +444,13 @@ export function AdvancedPanel() {
             <option value="alpha">Alpha (Developer Releases)</option>
           </select>
         </div>
+
+        <SettingsToggle
+          checked={autoUpdatesEnabled}
+          onChange={(checked) => updateSettings({ autoUpdatesEnabled: checked })}
+          name="Check for and download updates automatically"
+          description="When off, Nimbalyst does not check for updates in the background, download them, or install them when you quit. Help > Check for Updates still works."
+        />
 
         {releaseChannel === 'alpha' && (
           <div className="mt-3 flex items-start gap-2 p-3 rounded border border-[var(--nim-warning)]/30 bg-[var(--nim-warning)]/10">

@@ -1,10 +1,11 @@
 // @vitest-environment node
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-const settings = vi.hoisted(() => ({ channel: 'stable' }));
+const settings = vi.hoisted(() => ({ channel: 'stable', autoUpdates: true }));
 const persisted = vi.hoisted(() => new Map<string, unknown>());
 vi.mock('../../utils/store', () => ({
   getReleaseChannel: () => settings.channel,
+  getAutoUpdatesEnabled: () => settings.autoUpdates,
   store: {
     get: (key: string) => persisted.get(key),
     set: (key: string, value: unknown) => { persisted.set(key, value); },
@@ -99,6 +100,7 @@ function readyToast(): unknown {
 beforeEach(() => {
   autoUpdater.removeAllListeners();
   settings.channel = 'stable';
+  settings.autoUpdates = true;
   persisted.clear();
   // Process-lifetime in the app; set by any test that reaches quit-and-install.
   (AutoUpdaterService as unknown as { isUpdating: boolean }).isUpdating = false;
@@ -237,4 +239,23 @@ it('does not record a hand-off when the app quits with nothing downloaded or wit
   downloaded('0.84.5');
   for (const listener of [...electronApp.quitListeners]) listener({}, 1);
   expect(persisted.has('updateInstallAttempt')).toBe(false);
+});
+
+it('makes no background check and no install-on-quit while automatic updates are off, and resumes when turned back on', () => {
+  vi.useFakeTimers();
+  const check = vi.spyOn(autoUpdater, 'checkForUpdatesAndNotify').mockResolvedValue(null);
+  settings.autoUpdates = false;
+
+  const service = launch('0.83.0');
+  expect(autoUpdater.autoInstallOnAppQuit).toBe(false);
+  service.startAutoUpdateCheck(60);
+  vi.advanceTimersByTime(3 * 60 * 60 * 1000);
+  expect(check).not.toHaveBeenCalled();
+
+  settings.autoUpdates = true;
+  service.onAutomaticUpdatesSettingChanged();
+  expect(autoUpdater.autoInstallOnAppQuit).toBe(true);
+  vi.advanceTimersByTime(60 * 60 * 1000);
+  expect(check).toHaveBeenCalled();
+  service.stopAutoUpdateCheck();
 });
