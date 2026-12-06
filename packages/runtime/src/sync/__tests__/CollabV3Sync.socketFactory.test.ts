@@ -275,6 +275,47 @@ describe('SyncConfig.createWebSocket', () => {
     }
   });
 
+  it('delivers the effort level and thinking mode a create request broadcast carries', async () => {
+    const sockets: FakeWebSocket[] = [];
+    const encryptionKey = await crypto.subtle.importKey('raw', new Uint8Array(32), 'AES-GCM', false, ['encrypt', 'decrypt']);
+    const delivered: CreateSessionRequest[] = [];
+    const provider = createCollabV3Sync({
+      ...baseConfig(),
+      encryptionKey,
+      createWebSocket: url => {
+        const socket = new FakeWebSocket(url);
+        sockets.push(socket);
+        return socket as unknown as WebSocket;
+      },
+    });
+
+    try {
+      provider.onCreateSessionRequest!(request => { delivered.push(request); });
+      await vi.waitFor(() => expect(sockets).toHaveLength(1));
+      sockets[0].open();
+
+      sockets[0].onmessage?.({
+        data: JSON.stringify({
+          type: 'createSessionRequestBroadcast',
+          targetDeviceId: 'desktop-1',
+          request: {
+            requestId: 'req-reasoning',
+            encryptedProjectId: 'not-openable',
+            projectIdIv: 'nonsense',
+            effortLevel: 'max',
+            thinkingMode: 'disabled',
+            timestamp: 1,
+          },
+        }),
+      } as MessageEvent);
+
+      await vi.waitFor(() => expect(delivered).toHaveLength(1));
+      expect(delivered[0]).toMatchObject({ effortLevel: 'max', thinkingMode: 'disabled' });
+    } finally {
+      provider.disconnectAll();
+    }
+  });
+
   it('blocks a wrong-sub node token with AUTH_MISMATCH before opening any socket', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const createWebSocket = vi.fn();

@@ -1,5 +1,7 @@
-import { useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
+import { agyEffortFamilyModelId } from '@nimbalyst/runtime/ai/server/agentCapabilities';
+import { DEFAULT_EFFORT_LEVEL, effortDefaultsAfterChange, getPinnedEffortForModel, resolveDefaultEffortForModel, resolveSessionEffortLevel } from '@nimbalyst/runtime/ai/server/effortLevels';
 import type { SessionMeta } from '@nimbalyst/runtime/ai/adapters/sessionStore';
 import { formatTimeAgo } from '@nimbalyst/runtime/utils/dateUtils';
 import {
@@ -17,7 +19,16 @@ import {
   remoteProjectSnapshotAtom,
 } from '../../store/listeners/remoteProjectViews';
 import { sessionDraftInputAtom, sessionDraftLocalModifiedAtAtom } from '../../store/atoms/sessions';
-import { defaultAgentModelAtom, setAgentModeSettingsAtom } from '../../store/atoms/appSettings';
+import { useModelEffortLevelsVersion } from '../../hooks/useModelEffortLevelsVersion';
+import {
+  defaultAgentModelAtom,
+  defaultThinkingModeAtom,
+  developerModeAtom,
+  effortDefaultsAtom,
+  recordEffortChoiceAtom,
+  setAgentModeSettingsAtom,
+} from '../../store/atoms/appSettings';
+import { resolveThinkingMode, supportsEffortLevel, supportsThinkingToggle, type EffortLevel, type ThinkingMode } from '../../utils/modelUtils';
 import { SessionAIInput } from '../UnifiedAI/SessionAIInput';
 import { RemoteProjectTranscript, providerOfModel } from './RemoteProjectTranscript';
 import type { RemoteProjectRef } from '../../../shared/remoteSessions';
@@ -65,13 +76,42 @@ function NewSessionComposer({ projectRef, composerId }: { projectRef: RemoteProj
   const [prompt, setPrompt] = useAtom(sessionDraftInputAtom(composerId));
   const setModified = useSetAtom(sessionDraftLocalModifiedAtAtom(composerId));
   const setAgentModeSettings = useSetAtom(setAgentModeSettingsAtom);
+  const effortDefaults = useAtomValue(effortDefaultsAtom);
+  const recordEffortChoice = useSetAtom(recordEffortChoiceAtom);
+  const defaultThinkingMode = useAtomValue(defaultThinkingModeAtom);
+  const developerMode = useAtomValue(developerModeAtom);
+  const [chosenEffort, setChosenEffort] = useState<EffortLevel | null>(null);
+  const [chosenThinkingMode, setChosenThinkingMode] = useState<ThinkingMode | null>(null);
+  useModelEffortLevelsVersion();
+  const modelDefaultEffort = resolveDefaultEffortForModel(defaultModel, effortDefaults) ?? effortDefaults.globalLast ?? DEFAULT_EFFORT_LEVEL;
+  const effortLevel = resolveSessionEffortLevel(chosenEffort, defaultModel, modelDefaultEffort) ?? modelDefaultEffort;
+  const thinkingMode = resolveThinkingMode(chosenThinkingMode, defaultThinkingMode);
   const hostName = machines.find((machine) => machine.deviceId === projectRef.hostDeviceId)?.name ?? projectRef.hostDeviceId;
+
+  const handleModelChange = useCallback((model: string) => {
+    const pinned = getPinnedEffortForModel(model, effortDefaults.pinned);
+    if (pinned) setChosenEffort(pinned);
+    setAgentModeSettings({ defaultModel: model });
+  }, [effortDefaults.pinned, setAgentModeSettings]);
+
+  const handleEffortLevelChange = useCallback((nextEffort: EffortLevel) => {
+    setChosenEffort(nextEffort);
+    setAgentModeSettings(effortDefaultsAfterChange(nextEffort, defaultModel));
+    recordEffortChoice({ level: nextEffort, model: agyEffortFamilyModelId(defaultModel) ?? defaultModel });
+  }, [defaultModel, recordEffortChoice, setAgentModeSettings]);
+
+  const handleThinkingModeChange = useCallback((nextThinkingMode: ThinkingMode) => {
+    setChosenThinkingMode(nextThinkingMode);
+    setAgentModeSettings({ defaultThinkingMode: nextThinkingMode });
+  }, [setAgentModeSettings]);
 
   const start = async (text: string = prompt) => {
     const sessionId = await create(projectRef, {
       prompt: text,
       provider: providerOfModel(defaultModel),
       model: defaultModel,
+      effortLevel,
+      thinkingMode,
     });
     if (sessionId) {
       setPrompt('');
@@ -114,7 +154,13 @@ function NewSessionComposer({ projectRef, composerId }: { projectRef: RemoteProj
         sessionHasMessages={false}
         currentProvider={providerOfModel(defaultModel) ?? null}
         currentModel={defaultModel}
-        onModelChange={(model) => setAgentModeSettings({ defaultModel: model })}
+        onModelChange={handleModelChange}
+        effortLevel={effortLevel}
+        onEffortLevelChange={handleEffortLevelChange}
+        showEffortLevel={supportsEffortLevel(defaultModel)}
+        thinkingMode={thinkingMode}
+        onThinkingModeChange={handleThinkingModeChange}
+        showThinkingToggle={developerMode && supportsThinkingToggle(defaultModel)}
       />
     </div>
   );

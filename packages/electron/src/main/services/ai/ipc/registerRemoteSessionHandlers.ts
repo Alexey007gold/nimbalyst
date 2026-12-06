@@ -7,10 +7,10 @@ import { remoteSessions } from '../remoteSessions';
 import { isHostSessionKey } from '../../remoteHosts/sessionKey';
 import { cancelHostSession, queueHostPrompt, unwatchHostSession, watchHostSession } from '../../remoteHosts/registerRemoteHostHandlers';
 import { isWorkspaceTrustChoice } from '@nimbalyst/collab-protocol';
-import type { RemoteProjectRef, RemoteTrustRequest } from '../../../../shared/remoteSessions';
+import type { RemoteProjectRef, RemoteSessionCreateOptions, RemoteTrustRequest } from '../../../../shared/remoteSessions';
 
 const WATCH_ID_PATTERN = /^[a-zA-Z0-9-]{1,100}$/;
-const CREATE_OPTION_KEYS = ['prompt', 'provider', 'model'] as const;
+const CREATE_OPTION_KEYS = ['prompt', 'provider', 'model', 'effortLevel', 'thinkingMode'] as const;
 
 const isNonEmptyString = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
 const isPlainObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -37,12 +37,12 @@ function parseWatchId(watchId: unknown): string {
   return watchId;
 }
 
-function parseCreateOptions(options: unknown): { prompt?: string; provider?: string; model?: string } {
+function parseCreateOptions(options: unknown): RemoteSessionCreateOptions {
   if (options === undefined || options === null) return {};
   if (!isPlainObject(options)) throw new Error('Remote session options must be an object.');
   const unsupported = Object.keys(options).filter(key => !(CREATE_OPTION_KEYS as readonly string[]).includes(key));
   if (unsupported.length > 0) throw new Error(`These options are not supported for remote machine sessions: ${unsupported.join(', ')}.`);
-  const parsed: { prompt?: string; provider?: string; model?: string } = {};
+  const parsed: RemoteSessionCreateOptions = {};
   for (const key of CREATE_OPTION_KEYS) {
     const value = options[key];
     if (value === undefined) continue;
