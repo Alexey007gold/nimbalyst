@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync } from 'fs';
 import { tmpdir } from 'os';
-import { join } from 'path';
+import { basename, join } from 'path';
 
 /**
  * The phone acts on a create response by opening the session id it names. If
@@ -29,13 +29,14 @@ const mocks = vi.hoisted(() => ({
   grantWorkspaceTrust: vi.fn(async (_path: string) => {}),
   allWindows: [{ id: 1, isDestroyed: () => false }] as Array<{ id: number; isDestroyed: () => boolean }>,
   createWindow: vi.fn(),
+  addToRecentItems: vi.fn(),
   addProjectToRailInBackground: vi.fn(async (_path: string) => null as unknown),
   requestQueueDrive: vi.fn(),
   publishQueueState: vi.fn(async (_sessionId: string) => {}),
 }));
 
 vi.mock('../../../utils/logger', () => ({ logger: { main: mocks.logger, ai: mocks.logger } }));
-vi.mock('../../../utils/store', () => ({ getDefaultAIModel: () => 'claude-code:opus-1m' }));
+vi.mock('../../../utils/store', () => ({ getDefaultAIModel: () => 'claude-code:opus-1m', addToRecentItems: mocks.addToRecentItems }));
 vi.mock('../../../window/WindowManager', () => ({
   createWindow: mocks.createWindow,
   findWindowByWorkspace: mocks.findWindowByWorkspace,
@@ -550,6 +551,34 @@ describe('mobile create-session request handling', () => {
     expect(mocks.createSession).toHaveBeenCalledTimes(1);
     expect(railWindow.webContents.send).toHaveBeenCalledWith('ai:queuedPromptsReceived', expect.objectContaining({ sessionId: 'session-1' }));
     expect(provider.sendCreateSessionResponse).toHaveBeenCalledWith({ requestId: 'req-rail', success: true, sessionId: 'session-1' });
+  });
+
+  it.each([
+    ['a new window', null],
+    ['the focused window rail', { isDestroyed: () => false, webContents: { send: vi.fn(), once: vi.fn() } }],
+  ])('remembers a folder opened for another desktop in the recent projects list through %s', async (_label, railWindow) => {
+    const folder = mkdtempSync(join(tmpdir(), 'remote-create-'));
+    mocks.findWindowByWorkspace.mockReturnValue(undefined);
+    mocks.addProjectToRailInBackground.mockResolvedValue(railWindow);
+    mocks.createWindow.mockReturnValue({
+      isDestroyed: () => false,
+      webContents: { send: vi.fn(), once: (_event: string, callback: () => void) => callback() },
+    });
+    const { provider, captured } = fakeProvider(vi.fn(async () => ({ published: true, publishedSessionIds: ['session-1'] })));
+    registerMobileCreateSessionHandler(provider as never, requestContext());
+
+    await captured.session!({ requestId: 'req-recent', projectId: folder });
+
+    expect(mocks.addToRecentItems).toHaveBeenCalledWith('workspaces', folder, basename(folder));
+  });
+
+  it('does not touch the recent projects list when a window already shows the project', async () => {
+    const { provider, captured } = fakeProvider(vi.fn(async () => ({ published: true, publishedSessionIds: ['session-1'] })));
+    registerMobileCreateSessionHandler(provider as never, requestContext());
+
+    await captured.session!({ requestId: 'req-existing-recent', projectId: '/workspace' });
+
+    expect(mocks.addToRecentItems).not.toHaveBeenCalled();
   });
 
   it('does not look for a rail when a window already shows the project', async () => {

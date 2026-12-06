@@ -1,7 +1,8 @@
 import type { BrowserWindow } from 'electron';
 import * as fs from 'fs';
+import { basename } from 'path';
 import { logger } from '../../utils/logger';
-import { getDefaultAIModel } from '../../utils/store';
+import { addToRecentItems, getDefaultAIModel } from '../../utils/store';
 import { createWindow, findWindowByWorkspace } from '../../window/WindowManager';
 import { addProjectToRailInBackground } from '../../window/backgroundRailAdd';
 import { getLocalHostDeviceId, isTargetedAtAnotherDevice, stampSessionHost } from './sessionHostAttribution';
@@ -231,6 +232,7 @@ export function registerMobileCreateSessionHandler(
       if (!targetWindow || !workspacePath) {
         // request.projectId should be a workspace path - check if it exists on disk
         if (fs.existsSync(request.projectId)) {
+          addToRecentItems('workspaces', request.projectId, basename(request.projectId));
           const railWindow = await addProjectToRailInBackground(request.projectId);
           if (railWindow) {
             logger.main.info('[MobileSync] Added workspace to an open window for mobile session creation:', request.projectId);
