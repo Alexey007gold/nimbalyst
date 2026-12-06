@@ -14,7 +14,8 @@ import {
 } from '../../store/listeners/remoteProjectViews';
 import { remoteErrorText } from '../../store/atoms/remoteProjects';
 import { nextOptimisticId, sessionDraftInputAtom, sessionDraftLocalModifiedAtAtom } from '../../store/atoms/sessions';
-import { defaultAgentModelAtom } from '../../store/atoms/appSettings';
+import { defaultAgentModelAtom, developerModeAtom } from '../../store/atoms/appSettings';
+import { supportsThinkingToggle } from '../../utils/modelUtils';
 import { SessionAIInput } from '../UnifiedAI/SessionAIInput';
 import type { RemoteProjectRef } from '../../../shared/remoteSessions';
 
@@ -171,7 +172,9 @@ export function RemoteProjectTranscript({ projectRef, sessionId }: RemoteProject
   const defaultModel = useAtomValue(defaultAgentModelAtom);
   const [prompt, setPrompt] = useAtom(sessionDraftInputAtom(sessionId));
   const setModified = useSetAtom(sessionDraftLocalModifiedAtAtom(sessionId));
-  const [turnOptions, setTurnOptions] = useState<RemoteTurnOptions>({ mode: 'agent', effortLevel: 'high' });
+  const [turnOptions, setTurnOptions] = useState<RemoteTurnOptions>({ mode: 'agent', effortLevel: 'high', thinkingMode: 'enabled' });
+  const [changedOptions, setChangedOptions] = useState<readonly (keyof RemoteTurnOptions)[]>([]);
+  const developerMode = useAtomValue(developerModeAtom);
   const [pendingPrompts, setPendingPrompts] = useState<PendingPrompt[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -198,6 +201,14 @@ export function RemoteProjectTranscript({ projectRef, sessionId }: RemoteProject
     () => withPendingPrompts(withoutHostAttachments(hostMessages ?? []), pendingPrompts),
     [hostMessages, pendingPrompts],
   );
+  const setOption = useCallback(<K extends keyof RemoteTurnOptions>(key: K, value: RemoteTurnOptions[K]) => {
+    setTurnOptions((previous) => ({ ...previous, [key]: value }));
+    setChangedOptions((previous) => (previous.includes(key) ? previous : [...previous, key]));
+  }, []);
+  const pendingOptions = useMemo(
+    () => Object.fromEntries(changedOptions.map((key) => [key, turnOptions[key]])) as RemoteTurnOptions,
+    [changedOptions, turnOptions],
+  );
   const sessionProvider = snapshot?.session.provider;
   const chosenModel = turnOptions.model ?? snapshot?.session.model;
   const currentModel = chosenModel ?? defaultModel;
@@ -215,8 +226,9 @@ export function RemoteProjectTranscript({ projectRef, sessionId }: RemoteProject
           sessionId,
           text,
           [],
-          chosenModel ? { ...turnOptions, model: chosenModel } : turnOptions,
+          pendingOptions,
         );
+        setChangedOptions([]);
         setPendingPrompts((previous) => [
           ...previous,
           createPendingPrompt(withoutHostAttachments(hostMessages ?? []), text, turnOptions.mode),
@@ -229,7 +241,7 @@ export function RemoteProjectTranscript({ projectRef, sessionId }: RemoteProject
         setBusy(false);
       }
     },
-    [busy, prompt, ref, sessionId, turnOptions, chosenModel, hostMessages, setPrompt, setModified],
+    [busy, prompt, ref, sessionId, pendingOptions, turnOptions.mode, hostMessages, setPrompt, setModified],
   );
 
   const cancel = useCallback(async () => {
@@ -248,7 +260,7 @@ export function RemoteProjectTranscript({ projectRef, sessionId }: RemoteProject
       return;
     }
     setError(null);
-    setTurnOptions((previous) => ({ ...previous, model }));
+    setOption('model', model);
   };
 
   const shownError = error || connectionError || snapshot?.error;
@@ -304,11 +316,14 @@ export function RemoteProjectTranscript({ projectRef, sessionId }: RemoteProject
         currentProvider={sessionProvider ?? providerOfModel(currentModel) ?? null}
         currentModel={currentModel}
         mode={turnOptions.mode}
-        onModeChange={(mode) => setTurnOptions((previous) => ({ ...previous, mode: mode === 'planning' ? 'planning' : 'agent' }))}
+        onModeChange={(mode) => setOption('mode', mode === 'planning' ? 'planning' : 'agent')}
         onModelChange={changeModel}
         showEffortLevel
         effortLevel={turnOptions.effortLevel}
-        onEffortLevelChange={(effortLevel) => setTurnOptions((previous) => ({ ...previous, effortLevel }))}
+        onEffortLevelChange={(effortLevel) => setOption('effortLevel', effortLevel)}
+        thinkingMode={turnOptions.thinkingMode}
+        onThinkingModeChange={(thinkingMode) => setOption('thinkingMode', thinkingMode)}
+        showThinkingToggle={developerMode && supportsThinkingToggle(currentModel)}
         queueCount={snapshot?.queuedPrompts.length}
       />
     </div>

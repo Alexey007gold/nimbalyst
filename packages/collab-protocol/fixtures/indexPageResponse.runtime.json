@@ -45,7 +45,8 @@
             "options": {
               "mode": "planning",
               "model": "claude-code:opus",
-              "effortLevel": "high"
+              "effortLevel": "high",
+              "thinkingMode": "disabled"
             },
             "id": "ac3914c4-11c1-43d2-84d3-8342b00c2954",
             "encryptedPrompt": "c3ludGhldGljLWVuY3J5cHRlZFByb21wdA==",

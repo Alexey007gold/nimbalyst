@@ -9,6 +9,7 @@ import { AnalyticsService } from '../analytics/AnalyticsService.ts';
 import { handleMobileVoiceToolCall } from '../voice/mobileVoiceToolHandler';
 import { initMobileSessionControlHandler } from './MobileSessionControlHandler';
 import { ingestMobileQueuedPrompts } from './mobileQueuedPromptIngest';
+import { applyRemotePromptOptions } from './mobilePromptOptions';
 import {
   registerMobileCreateSessionHandler,
   registerMobileCreateWorktreeHandler,
@@ -199,6 +200,10 @@ export class MobileSyncHandler {
                   createPrompt: async (input) => {
                     const { getQueuedPromptsStore } = await import('../RepositoryManager');
                     return getQueuedPromptsStore().create(input);
+                  },
+                  applyOptions: async (id, options) => {
+                    const { createPromptOptionsDeps } = await import('./mobilePromptOptionsDeps');
+                    return applyRemotePromptOptions(createPromptOptionsDeps(), id, options);
                   },
                   publishQueueState: (id) => this.ctx.publishQueueStateToSync(id),
                   publishSessionDeleted: async (id) => syncProvider.pushChange(id, { type: 'session_deleted' }),

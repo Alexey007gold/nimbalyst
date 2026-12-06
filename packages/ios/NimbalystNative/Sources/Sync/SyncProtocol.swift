@@ -50,6 +50,8 @@ struct RemoteTurnOptions: Codable {
     /// Reasoning effort label; a free-form string so a new level from a newer
     /// desktop still decodes.
     let effortLevel: String?
+    /// "enabled" or "disabled"; free-form so a newer mode still decodes.
+    let thinkingMode: String?
 }
 
 /// An encrypted image attachment on the wire. Desktop decrypts and writes to temp file.
