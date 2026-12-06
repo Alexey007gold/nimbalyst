@@ -63,14 +63,20 @@ export function createLiveProjectEnabledCheck(
  * session's new transcript rows may be uploaded. The session's workspace is
  * looked up once.
  */
+export interface ProjectSyncFilterOptions {
+  getScope?: ProjectSyncScopeSource;
+  resolve?: (workspaceId: string) => string;
+  isRemoteCreated?: (sessionId: string) => boolean;
+}
+
 export function createLiveSessionSyncFilter(
   getWorkspaceId: (sessionId: string) => Promise<string | null | undefined>,
-  getScope?: ProjectSyncScopeSource,
-  resolve?: (workspaceId: string) => string,
+  { getScope, resolve, isRemoteCreated = () => false }: ProjectSyncFilterOptions = {},
 ): (sessionId: string) => Promise<boolean> {
   const workspaceBySession = new Map<string, string | null>();
   const isEnabled = createLiveProjectEnabledCheck(getScope, resolve);
   return async (sessionId) => {
+    if (isRemoteCreated(sessionId)) return true;
     let workspaceId = workspaceBySession.get(sessionId);
     if (workspaceId === undefined) {
       workspaceId = (await getWorkspaceId(sessionId)) ?? null;
@@ -89,13 +95,15 @@ export function createLiveSessionSyncFilter(
  * that before each batch, so an exclusion stops queued uploads without a
  * session's own owed transcript blocking its backfill.
  */
-export function createTranscriptSyncDisabledPredicate(
-  backfill: Pick<TranscriptBackfill, 'isWithheld'> = transcriptBackfill,
-  getScope?: ProjectSyncScopeSource,
-  resolve?: (workspaceId: string) => string,
-): (projectId: string, sessionId: string) => boolean {
+export function createTranscriptSyncDisabledPredicate({
+  backfill = transcriptBackfill,
+  getScope,
+  resolve,
+  isRemoteCreated = () => false,
+}: ProjectSyncFilterOptions & { backfill?: Pick<TranscriptBackfill, 'isWithheld'> } = {}): (projectId: string, sessionId: string) => boolean {
   const isEnabled = createLiveProjectEnabledCheck(getScope, resolve);
-  return (projectId, sessionId) => !isEnabled(projectId) || backfill.isWithheld(projectId, sessionId);
+  return (projectId, sessionId) =>
+    !(isRemoteCreated(sessionId) || isEnabled(projectId)) || backfill.isWithheld(projectId, sessionId);
 }
 
 /** A turn in progress on this desktop; its rows publish live (see selectSessionsForIndexSync). */

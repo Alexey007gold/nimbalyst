@@ -77,6 +77,7 @@ describe('index replication mirror', () => {
       { entity: 'session', id: 'deleted', revision: 4, unreadable: true, deleted: true },
     ]);
     expect(mirror.skippedRowCount()).toBe(1);
+    expect(mirror.unreadableSessionKeys()).toEqual(['session:s']);
   });
 
   it('retains unreadable revisions without snapshot values or deletion evidence', () => {

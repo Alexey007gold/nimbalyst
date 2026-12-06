@@ -4,6 +4,9 @@ import { organizationDirectoryStateAtom } from '../../../store/atoms/settingsDom
 import React, { useState, useEffect } from 'react';
 import { useAtom, useAtomValue } from 'jotai';
 import { MaterialSymbol } from '@nimbalyst/runtime/ui/icons/MaterialSymbol';
+import { SeedShareModal } from './SeedShareModal';
+import { SeedJoinModal } from './SeedJoinModal';
+import { SeedJoinUnreadableNotice } from './SeedJoinUnreadableNotice';
 import {
   syncConfigAtom,
   setSyncConfigAtom,
@@ -43,6 +46,8 @@ export function SyncPanel() {
   const effectiveEnvironment = isDevelopment ? config.environment : undefined;
   const currentEnvironment = effectiveEnvironment || 'production';
 
+  const [showSeedShareModal, setShowSeedShareModal] = useState(false);
+  const [showSeedJoinModal, setShowSeedJoinModal] = useState(false);
   const [, setAuthError] = useState<string | null>(null);
   const stytchAuth = useAtomValue(stytchAuthAtom) ?? { isAuthenticated: false, user: null };
 
@@ -395,6 +400,29 @@ export function SyncPanel() {
           </div>
         )}
       </div>
+      {stytchAuth.isAuthenticated && (
+          <div className="sync-desktop-transfer-section provider-panel-section py-4 mb-4 border-b border-[var(--nim-border)] last:border-b-0 last:mb-0 last:pb-0">
+            <h4 className="provider-panel-section-title text-[15px] font-semibold mb-1 text-[var(--nim-text)]">Another desktop</h4>
+            <p className="text-[11px] text-nim-faint mt-0 mb-3">
+              Move your sync key between desktops with a short-lived code.
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                  className="px-3 py-1.5 bg-nim-secondary text-nim border border-nim rounded-md text-[13px] font-medium cursor-pointer hover:bg-nim-hover"
+                  onClick={() => setShowSeedShareModal(true)}
+              >
+                Share sync key with another desktop
+              </button>
+              <button
+                  className="px-3 py-1.5 bg-nim-secondary text-nim border border-nim rounded-md text-[13px] font-medium cursor-pointer hover:bg-nim-hover"
+                  onClick={() => setShowSeedJoinModal(true)}
+              >
+                Join sync from another desktop
+              </button>
+            </div>
+            <SeedJoinUnreadableNotice />
+          </div>
+      )}
       {/* Delete Account */}
       {stytchAuth.isAuthenticated && (
         <div {...settingAnchor('account.delete')} className="sync-account-section provider-panel-section py-4 mb-4 border-b border-[var(--nim-border)] last:border-b-0 last:mb-0 last:pb-0">
@@ -459,6 +487,14 @@ export function SyncPanel() {
         </div>
       )}
 
+      <SeedShareModal
+        isOpen={showSeedShareModal}
+        onClose={() => setShowSeedShareModal(false)}
+      />
+      <SeedJoinModal
+        isOpen={showSeedJoinModal}
+        onClose={() => setShowSeedJoinModal(false)}
+      />
     </div>
   );
 }

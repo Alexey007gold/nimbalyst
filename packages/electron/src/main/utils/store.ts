@@ -164,6 +164,7 @@ interface AppStoreSchema {
     accounts: Record<string, { seenAt?: number; reconciledAt?: number; presumed?: true }>;
     pendingPresumption?: { orgs: string[] };
   } | Record<string, number>;
+  seedJoinMigrationPending?: boolean;
   theme: AppTheme;
   themeIsDark?: boolean; // Whether the current theme is dark (used for extension themes)
   // The active theme's resolved --nim-bg, reported by the renderer once it has

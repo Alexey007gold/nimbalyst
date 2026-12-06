@@ -5,8 +5,17 @@ import { findWindowByWorkspace } from '../../window/WindowManager';
 import { database } from '../../database/PGLiteDatabaseWorker';
 import { encryptRemoteAttachments } from './remoteAttachments';
 import { RemoteSessionMirror } from './RemoteSessionMirror';
+import type { SyncProvider } from '@nimbalyst/runtime/sync/types';
+import { setControlChannelKey } from '../sync/controlChannelKey';
 
-export const remoteSessions = new RemoteSessionMirror({
+class ControlKeyedRemoteSessionMirror extends RemoteSessionMirror {
+  override setProvider(provider: SyncProvider | null, encryptionKey: CryptoKey | null = null): void {
+    setControlChannelKey(provider ? encryptionKey : null);
+    super.setProvider(provider, encryptionKey);
+  }
+}
+
+export const remoteSessions = new ControlKeyedRemoteSessionMirror({
   localSessionIdsAmong: async ids => {
     if (ids.length === 0) return new Set();
     const { rows } = await database.query<{ id: string }>('SELECT id FROM ai_sessions WHERE id = ANY($1)', [ids]);

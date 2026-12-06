@@ -501,6 +501,7 @@ Because the dedup key is the user's *local* date, a user far from the project ti
 | `sync_qr_pairing_opened` | `MobilePairingCode.tsx` | The mobile pairing QR code is first shown, once per mount. Before the guided setup this fired on the Pair Device click; `settings-setup` now fires when the code appears on the Mobile App page without a click, so compare across that change by `surface` | `surface` (`settings-setup`, `settings-pair-another`, `dialog`) | (pending release) |  |
 | `sync_phone_paired` | `MobileApp/` (desktop) | A phone connects while the pairing code is showing, once per pairing. The desktop-side counterpart of `mobile_pairing_completed`, so QR shown to paired can be measured on one install id | `surface` (`settings-setup`, `settings-pair-another`, `dialog`) | (pending release) |  |
 | `sync_auth_callback_completed` | `StytchAuthService.ts` | Any auth callback completes: first sign-in, add account, or re-auth, for personal sync or Teams. Not a step in the mobile setup funnel | None | (pending release) |  |
+| `sync_seed_replaced` | `CredentialService.ts` | This desktop adopts the sync encryption key shared by another desktop (sent before the credential file is written) | `previousSeedCount` (exact number of retained previous keys) | (pending release) |  |
 
 ### Voice Mode
 

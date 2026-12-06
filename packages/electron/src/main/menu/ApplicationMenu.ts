@@ -40,6 +40,7 @@ import {
     isTeamManagementWindowFocused,
     registerTeamManagementFocusChange,
 } from '../window/TeamManagementWindow';
+import { createRemoteMachinesWindow } from '../window/RemoteMachinesWindow';
 import { buildMessagesMenu } from './messagesMenu';
 import { dynamicNewShortcut, installShortcutSettingMenuRefresh, onContentModeChanged, resolveMenuShortcuts } from './menuShortcuts';
 import { getShortcutAccelerator, isShortcutDisabled } from '../../shared/shortcutRegistry';
@@ -1177,6 +1178,17 @@ export async function createApplicationMenu() {
                             hasKeyboardEquivalent: true,
                         });
                         createTeamManagementWindow();
+                    }
+                },
+                {
+                    label: 'Remote Machines...',
+                    click: () => {
+                        AnalyticsService.getInstance().sendEvent('menu_action_used', {
+                            menu: 'window',
+                            action: 'remote_machines',
+                            hasKeyboardEquivalent: false,
+                        });
+                        createRemoteMachinesWindow();
                     }
                 },
                 {

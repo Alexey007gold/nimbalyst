@@ -596,6 +596,8 @@ export interface SyncProvider {
    */
   getPersonalSyncWriteGate?(): PersonalSyncWriteGateSnapshot;
 
+  getUnreadableRowKeys?(): string[];
+
   /** Fires when the personal-sync write gate changes state. */
   onPersonalSyncWriteGateChange?(callback: (snapshot: PersonalSyncWriteGateSnapshot) => void): () => void;
 

@@ -34,6 +34,8 @@ export const webCryptoAesGcm: AesGcmImplementation = {
   },
 };
 
+export const PROJECT_ID_FIXED_IV = new Uint8Array([0x70, 0x72, 0x6f, 0x6a, 0x65, 0x63, 0x74, 0x5f, 0x69, 0x64, 0x5f, 0x69]);
+
 let implementation: AesGcmImplementation = webCryptoAesGcm;
 
 export function setAesGcmImplementation(impl: AesGcmImplementation): void {

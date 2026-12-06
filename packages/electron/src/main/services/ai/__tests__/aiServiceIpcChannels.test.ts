@@ -146,6 +146,16 @@ const EXPECTED_CHANNELS: Record<string, string[]> = {
     'ai:unwatchRemoteSession',
     'ai:queueRemotePrompt',
     'ai:cancelRemoteSession',
+    'ai:remoteMachines',
+    'ai:remoteHostProjects',
+    'ai:remoteHostDirectory',
+    'ai:remoteProjectSessions',
+    'ai:createRemoteProjectSession',
+    'ai:watchRemoteProjectSession',
+    'ai:queueRemoteProjectPrompt',
+    'ai:cancelRemoteProjectSession',
+    'ai:answerRemotePrompt',
+    'ai:answerRemoteTrust',
     'ai:createSession',
     'ai:recordPendingSubmission',
     'ai:sendMessage',
@@ -275,12 +285,12 @@ describe('AIService IPC registrars', () => {
     });
   }
 
-  it('registers all 74 channels across the modules, with no duplicates', () => {
+  it('registers all 84 channels across the modules, with no duplicates', () => {
     for (const register of Object.values(REGISTRARS)) {
       register(stubContext);
     }
-    expect(registered).toHaveLength(74);
-    expect(new Set(registered).size).toBe(74);
+    expect(registered).toHaveLength(84);
+    expect(new Set(registered).size).toBe(84);
   });
 });
 

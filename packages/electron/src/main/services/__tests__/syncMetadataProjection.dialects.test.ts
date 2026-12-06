@@ -1,11 +1,14 @@
 // @vitest-environment node
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
-import { join } from 'path';
+import { join, resolve } from 'path';
 import { PGlite } from '@electric-sql/pglite';
-import { buildSyncedMetadataProjectionSql } from '../PGLiteSessionStore';
+import { buildSyncedMetadataProjectionSql, createPGLiteSessionStore, getAllSessionsForSync, getRemoteCreatedSessionIds } from '../PGLiteSessionStore';
 import { translateSql } from '../../database/sqlite/dialectTranslator';
+import { SQLiteDatabase } from '../../database/sqlite/SQLiteDatabase';
+
+const SQLITE_SCHEMA_DIR = resolve(__dirname, '../../database/sqlite/schemas');
 
 /**
  * `getAllSessionsForSync` projects the seven consumed metadata keys in SQL so a
@@ -112,5 +115,74 @@ describe('synced metadata projection runs on both live backends', () => {
     } finally {
       db.close();
     }
+  });
+});
+
+describe.each(['pglite', 'sqlite'] as const)('getAllSessionsForSync with remote-created sessions (%s)', (backend) => {
+  let dir: string;
+  let close: () => Promise<void>;
+  let insert: (id: string, workspaceId: string, metadata: string) => Promise<void>;
+  let executed: string[];
+
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'remote-created-sync-'));
+    executed = [];
+    let query: (sql: string, params?: unknown[]) => Promise<unknown>;
+    if (backend === 'sqlite') {
+      const sqlite = new SQLiteDatabase({ dbDir: dir, schemaDir: SQLITE_SCHEMA_DIR, sampleRate: 0 });
+      await sqlite.initialize();
+      query = (sql, params) => sqlite.query(sql, params);
+      close = () => sqlite.close();
+    } else {
+      const pg = new PGlite(join(dir, 'pg'));
+      await pg.waitReady;
+      await pg.exec(`CREATE TABLE ai_sessions (
+        id TEXT PRIMARY KEY, provider TEXT NOT NULL, model TEXT, mode TEXT, session_type TEXT, parent_session_id TEXT,
+        agent_role TEXT, created_by_session_id TEXT, title TEXT, workspace_id TEXT, worktree_id TEXT,
+        is_archived BOOLEAN DEFAULT FALSE, is_pinned BOOLEAN DEFAULT FALSE, branched_from_session_id TEXT,
+        branch_point_message_id INTEGER, branched_at TIMESTAMPTZ, created_at TIMESTAMPTZ DEFAULT NOW(),
+        updated_at TIMESTAMPTZ DEFAULT NOW(), metadata JSONB)`);
+      query = (sql, params) => pg.query(sql, params);
+      close = () => pg.close();
+    }
+    createPGLiteSessionStore({ query: (sql: string, params?: unknown[]) => { executed.push(sql); return query(sql, params); } } as never);
+    insert = async (id, workspaceId, metadata) => {
+      await query('INSERT INTO ai_sessions (id, provider, workspace_id, metadata) VALUES ($1, $2, $3, $4)', [id, 'claude-code', workspaceId, metadata]);
+    };
+    await insert('enabled-session', '/enabled', '{}');
+    await insert('remote-created', '/not-enabled', JSON.stringify({ remoteCreated: true, hostDeviceId: 'desktop-1' }));
+    await insert('local-only', '/not-enabled', JSON.stringify({ hostDeviceId: 'desktop-1' }));
+    await insert('flag-false', '/not-enabled', JSON.stringify({ remoteCreated: false }));
+    await insert('malformed', '/not-enabled', backend === 'sqlite' ? 'remoteCreated: not json' : JSON.stringify({ remoteCreated: 'yes' }));
+  }, 30_000);
+
+  afterEach(async () => {
+    await close?.();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const isProjectEnabled = (workspaceId: string) => workspaceId === '/enabled';
+
+  it(`getAllSessionsForSync includes a remote-created session in a non-enabled project on ${backend}`, async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const remoteCreatedSessionIds = await getRemoteCreatedSessionIds();
+    expect(remoteCreatedSessionIds).toEqual(['remote-created']);
+    if (backend === 'sqlite') expect(warn).toHaveBeenCalledWith(expect.stringContaining('Skipping session malformed'));
+    expect(warn.mock.calls.flat().join(' ')).not.toContain('not json');
+    warn.mockRestore();
+    executed = [];
+    const sessions = await getAllSessionsForSync(false, { isProjectEnabled, remoteCreatedSessionIds });
+    expect(sessions.map(session => session.id).sort()).toEqual(['enabled-session', 'remote-created']);
+    expect(sessions.find(session => session.id === 'remote-created')).toMatchObject({ workspaceId: '/not-enabled', metadata: { hostDeviceId: 'desktop-1' } });
+    expect(executed.filter(sql => sql.includes('remoteCreated'))).toEqual([]);
+  });
+
+  it('getAllSessionsForSync still excludes other sessions in that non-enabled project, malformed metadata included', async () => {
+    const ids = (await getAllSessionsForSync(false, { isProjectEnabled, remoteCreatedSessionIds: ['remote-created'] })).map(session => session.id);
+    expect(ids).not.toContain('local-only');
+    expect(ids).not.toContain('flag-false');
+    expect(ids).not.toContain('malformed');
+    expect((await getAllSessionsForSync(false, { isProjectEnabled: () => false, remoteCreatedSessionIds: ['remote-created'] })).map(session => session.id)).toEqual(['remote-created']);
+    expect(await getAllSessionsForSync(false, { isProjectEnabled: () => false })).toEqual([]);
   });
 });

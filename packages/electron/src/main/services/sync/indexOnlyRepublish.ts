@@ -29,13 +29,14 @@ export function selectIndexOnlyRepublish(
   now: number,
   forceIds: ReadonlySet<string> = new Set(),
   localDeviceId?: string,
+  syncedDespiteProjectIds: ReadonlySet<string> = new Set(),
 ): { sessionIds: Set<string>; markIds: Set<string>; optedOutProjects: Set<string> } {
   const sessionIds = new Set<string>();
   const markIds = new Set<string>();
   const optedOutProjects = new Set<string>();
   for (const row of serverIndex.sessions) {
     const enabled = isProjectEnabled(row.projectId);
-    const needsMark = !enabled && row.transcriptSyncDisabled !== true && hostsRow(row, localDeviceId)
+    const needsMark = !enabled && !syncedDespiteProjectIds.has(row.sessionId) && row.transcriptSyncDisabled !== true && hostsRow(row, localDeviceId)
       && isRetainedSession(row.updatedAt, now);
     if (!needsMark && !forceIds.has(row.sessionId)) continue;
     sessionIds.add(row.sessionId);

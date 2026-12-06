@@ -94,6 +94,7 @@ export interface IndexReplicationMirror<S, P, F> {
   forget(entity: IndexEntity, id: string): void;
   rowCount(): number;
   skippedRowCount(): number;
+  unreadableSessionKeys(): string[];
   /**
    * Replace every row, the cursor and coverage with another mirror's. Used to
    * swap in a freshly rebuilt baseline atomically: rows the server dropped
@@ -213,6 +214,11 @@ export function createIndexReplicationMirror<S, P, F>(): IndexReplicationMirror<
       let count = 0;
       for (const row of rows.values()) if (row.entity === 'session' && row.unreadable && row.deleted !== true) count++;
       return Math.min(count, 999_999);
+    },
+    unreadableSessionKeys() {
+      const keys: string[] = [];
+      for (const row of rows.values()) if (row.entity === 'session' && row.unreadable && row.deleted !== true) keys.push(`session:${row.id}`);
+      return keys;
     },
     adopt(source) {
       const state = source.exportState();
