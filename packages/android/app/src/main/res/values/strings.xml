@@ -28,6 +28,16 @@
     <string name="projects_empty_title">No Projects</string>
     <string name="projects_empty">Projects will appear here once synced from the desktop app.</string>
     <string name="projects_other_or_older">Other or older</string>
+    <string name="folder_picker_browse">Browse folders</string>
+    <string name="folder_picker_title">Choose a folder</string>
+    <string name="folder_picker_close">Close</string>
+    <string name="folder_picker_roots">Locations</string>
+    <string name="folder_picker_hidden">Hidden</string>
+    <string name="folder_picker_up">Parent folder</string>
+    <string name="folder_picker_use">Use this folder</string>
+    <string name="folder_picker_retry">Retry</string>
+    <string name="folder_picker_empty">No folders here</string>
+    <string name="folder_picker_truncated">Showing the first %1$d folders</string>
     <string name="settings">Settings</string>
     <plurals name="project_session_count">
         <item quantity="one">%1$d session</item>
