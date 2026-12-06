@@ -57,6 +57,9 @@ import com.nimbalyst.app.transcript.rememberTranscriptController
 import com.nimbalyst.app.ui.navigation.DocumentSurfaceMarker
 import com.nimbalyst.app.ui.sessiondetail.ActionPickerSheet
 import com.nimbalyst.app.ui.sessiondetail.ComposeBar
+import com.nimbalyst.app.ui.sessiondetail.TurnSettingsSheet
+import com.nimbalyst.app.ui.sessiondetail.sameProviderModels
+import com.nimbalyst.app.ui.sessiondetail.turnSettingsLabel
 import com.nimbalyst.app.ui.sessiondetail.PromptPickerSheet
 import com.nimbalyst.app.ui.sessiondetail.QueuedPromptsList
 import com.nimbalyst.app.ui.sessiondetail.SessionDetailStores
@@ -118,6 +121,9 @@ fun SessionDetailScreen(
     val launchers = rememberAttachmentLaunchers(viewModel)
 
     val session by viewModel.session.collectAsState()
+    val chosenTurn by viewModel.turnSettings.chosen.collectAsState()
+    val availableModels by app.syncManager.availableModels.collectAsState()
+    var showTurnSettings by rememberSaveable { mutableStateOf(false) }
     val messages by viewModel.messages.collectAsState()
     val queuedPrompts by viewModel.queuedPrompts.collectAsState()
     val attachments by viewModel.attachments.collectAsState()
@@ -393,7 +399,22 @@ fun SessionDetailScreen(
             onTakePhoto = launchers.takePhoto,
             onPaste = launchers.paste,
             onSubmit = viewModel::submit,
-            onStop = viewModel::stop
+            onStop = viewModel::stop,
+            turnSettingsLabel = session?.let { turnSettingsLabel(it.provider, it.model, chosenTurn) },
+            onOpenTurnSettings = { showTurnSettings = true }
         )
+        if (showTurnSettings) {
+            val sessionProvider = session?.provider
+            TurnSettingsSheet(
+                models = sameProviderModels(availableModels, sessionProvider),
+                sessionModel = session?.model,
+                chosen = chosenTurn,
+                showEffortAndThinking = sessionProvider == "claude-code" || sessionProvider == "openai-codex",
+                onModel = { viewModel.turnSettings.chooseModel(it, session?.model) },
+                onEffort = viewModel.turnSettings::chooseEffort,
+                onThinking = viewModel.turnSettings::chooseThinking,
+                onDismiss = { showTurnSettings = false }
+            )
+        }
     }
 }

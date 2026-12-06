@@ -472,10 +472,8 @@ class SyncManager internal constructor(
         createSession(SessionCreationOptions(projectId = projectId, initialPrompt = initialPrompt)).map { }
 
     suspend fun sendPrompt(
-        sessionId: String,
-        text: String,
-        attachments: List<PendingAttachment> = emptyList()
-    ): Result<Unit> = prompts.send(sessionId, text, attachments)
+        sessionId: String, text: String, attachments: List<PendingAttachment> = emptyList(), options: RemoteTurnOptions? = null,
+    ): Result<Unit> = prompts.send(sessionId, text, attachments, options)
         .onSuccess { _state.update { it.copy(lastError = null) } }
         .map { }
 

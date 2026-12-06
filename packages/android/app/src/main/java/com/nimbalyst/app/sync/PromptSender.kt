@@ -27,7 +27,12 @@ internal class PromptSender(
     private val compress: (PendingAttachment) -> CompressedImage? = { ImageCompressor.compress(it.bitmap) },
 ) {
     /** Returns the queued prompt's id on success. Cancellation propagates; it is never reported as a failed send. */
-    suspend fun send(sessionId: String, text: String, attachments: List<PendingAttachment>): Result<String> {
+    suspend fun send(
+        sessionId: String,
+        text: String,
+        attachments: List<PendingAttachment>,
+        options: RemoteTurnOptions? = null,
+    ): Result<String> {
         val promptText = text.trim()
         if (promptText.isBlank() && attachments.isEmpty()) {
             return Result.failure(IllegalArgumentException("Prompt cannot be empty."))
@@ -45,7 +50,8 @@ internal class PromptSender(
                 encryptedPrompt = encryptedPrompt.encrypted,
                 iv = encryptedPrompt.iv,
                 timestamp = now,
-                source = "keyboard"
+                source = "keyboard",
+                options = options
             ).also { prompt ->
                 prompt.encryptedAttachments = attachments.map { attachment ->
                     // Sending without an image the user attached would be a different prompt.

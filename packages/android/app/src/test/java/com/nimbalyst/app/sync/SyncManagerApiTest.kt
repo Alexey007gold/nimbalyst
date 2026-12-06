@@ -466,6 +466,28 @@ class SyncManagerApiTest {
     }
 
     @Test
+    fun `a prompt carries the options the user changed, and none when nothing changed`() = runBlocking<Unit> {
+        broadcast(entry("s1"))
+
+        suspend fun send(text: String, options: RemoteTurnOptions?) {
+            val before = sentPrompts().size
+            val result = async(Dispatchers.Default) { manager.sendPrompt("s1", text, options = options) }
+            waitFor { sentPrompts().size > before }
+            withTimeout(10_000) { while (!result.isCompleted) { deliver("pong") {}; delay(10) } }
+            assertTrue(result.await().isSuccess)
+        }
+        send("switch", RemoteTurnOptions(model = "claude-code:opus", effortLevel = "high", thinkingMode = "disabled"))
+        send("plain", null)
+
+        val prompts = sentPrompts().map { it.getAsJsonObject("session").getAsJsonArray("encryptedQueuedPrompts").last().asJsonObject }
+        val carried = prompts[0].getAsJsonObject("options")
+        assertEquals("claude-code:opus", carried.get("model").asString)
+        assertEquals("high", carried.get("effortLevel").asString)
+        assertEquals("disabled", carried.get("thinkingMode").asString)
+        assertFalse(prompts[1].has("options"))
+    }
+
+    @Test
     fun `an image that cannot be prepared fails the prompt, and cancelling a send is not reported as a failure`() = runBlocking<Unit> {
         broadcast(entry("s1"))
         var frames = 0

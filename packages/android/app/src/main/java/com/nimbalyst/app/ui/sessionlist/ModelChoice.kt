@@ -172,11 +172,12 @@ internal fun ModelPickerDialog(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun EffortAndThinkingControls(
+internal fun EffortAndThinkingControls(
     effortLevel: String?,
     thinkingMode: String?,
     onEffortChange: (String?) -> Unit,
     onThinkingChange: (String?) -> Unit,
+    defaultLabel: Int = R.string.creation_host_default,
 ) {
     Column(modifier = Modifier.padding(bottom = 4.dp)) {
         Text(
@@ -189,7 +190,7 @@ private fun EffortAndThinkingControls(
             FilterChip(
                 selected = effortLevel == null,
                 onClick = { onEffortChange(null) },
-                label = { Text(stringResource(R.string.creation_host_default)) }
+                label = { Text(stringResource(defaultLabel)) }
             )
             CreationDefaults.effortLevels.forEach { level ->
                 FilterChip(
@@ -209,7 +210,7 @@ private fun EffortAndThinkingControls(
             FilterChip(
                 selected = thinkingMode == null,
                 onClick = { onThinkingChange(null) },
-                label = { Text(stringResource(R.string.creation_host_default)) }
+                label = { Text(stringResource(defaultLabel)) }
             )
             CreationDefaults.thinkingModes.forEach { mode ->
                 FilterChip(
@@ -223,7 +224,7 @@ private fun EffortAndThinkingControls(
     }
 }
 
-private fun effortLabel(level: String): Int = when (level) {
+internal fun effortLabel(level: String): Int = when (level) {
     "low" -> R.string.creation_effort_low
     "medium" -> R.string.creation_effort_medium
     "high" -> R.string.creation_effort_high
