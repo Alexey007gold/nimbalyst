@@ -1,0 +1,11 @@
+{
+  "messageType": "host-projects-request",
+  "plaintext": {
+    "requestId": "req-projects-1"
+  },
+  "envelope": {
+    "v": 1,
+    "requestId": "req-projects-1",
+    "sealed": "AQEBAQEBAQEBAQEBeVjJJvahsiCuLkINDp1BfsGG57idjUxxcoN8QUjRd6YQIwsONmZC1r8cKZT3UA=="
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "messageType": "workspace-trust-ack",
+  "plaintext": {
+    "requestId": "req-create-1"
+  },
+  "envelope": {
+    "v": 1,
+    "requestId": "req-create-1",
+    "sealed": "BwcHBwcHBwcHBwcHjMJ26CG9xYIFxzzeP3aql1r2iCIO0vCfe1DjOngghnXLlLzKR6LahcrTXIY="
+  }
+}

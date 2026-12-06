@@ -1,0 +1,13 @@
+{
+  "messageType": "workspace-trust-response",
+  "plaintext": {
+    "requestId": "req-create-1",
+    "decision": "trust",
+    "choice": "ask-every-time"
+  },
+  "envelope": {
+    "v": 1,
+    "requestId": "req-create-1",
+    "sealed": "BgYGBgYGBgYGBgYGFVr2F7a3YwuWidw5ug/x+U+6LEzVBTBaKVwJymKTAWEZQdSOTrqLKXxXdeMVDp6HepUlv0tPCohzxv3wnbBTZSTAuq6omf+quIm+stmW9rAqtjJvEyG4Pog="
+  }
+}

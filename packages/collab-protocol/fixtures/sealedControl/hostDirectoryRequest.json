@@ -1,0 +1,13 @@
+{
+  "messageType": "host-directory-request",
+  "plaintext": {
+    "requestId": "req-dir-1",
+    "path": "C:\\Users\\me",
+    "includeHidden": true
+  },
+  "envelope": {
+    "v": 1,
+    "requestId": "req-dir-1",
+    "sealed": "AwMDAwMDAwMDAwMD6fVIdTdC3jbMaPbBJZg26XG3aJEavIgagjPONK6rDzvgXrDsYWRvJY5bXqbvHjrE8i+afdQBrWtZYeGD/K6HmbiyIwak00fAaRnVEjrFwEuhuUF2/g=="
+  }
+}

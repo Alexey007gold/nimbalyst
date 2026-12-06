@@ -1,0 +1,13 @@
+{
+  "messageType": "workspace-trust-request",
+  "plaintext": {
+    "requestId": "req-create-1",
+    "workspacePath": "C:\\Users\\me\\app",
+    "workspaceName": "app"
+  },
+  "envelope": {
+    "v": 1,
+    "requestId": "req-create-1",
+    "sealed": "BQUFBQUFBQUFBQUFyJWjGMaOBIOpr3zwpJzhXmaRbdyaXnRs8zCdOixF1GtaqdHU4JmRRb33mAVNRtEItNyH9zkTNaPutgWGsjagby+a4CIP0HQE0aQ6ttadwLDeosFobnwDOmHqf/nCMS3vrkTueJbJlg=="
+  }
+}

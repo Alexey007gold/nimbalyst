@@ -1,0 +1,26 @@
+{
+  "messageType": "host-projects-response",
+  "plaintext": {
+    "requestId": "req-projects-1",
+    "projects": [
+      {
+        "path": "C:\\Users\\me\\app",
+        "name": "app",
+        "isOpen": true,
+        "lastActivityAt": 1790000001000
+      },
+      {
+        "path": "/Users/me/notes",
+        "name": "notes",
+        "isOpen": false,
+        "lastActivityAt": null
+      }
+    ],
+    "error": "Could not read recent projects"
+  },
+  "envelope": {
+    "v": 1,
+    "requestId": "req-projects-1",
+    "sealed": "AgICAgICAgICAgICOVjYgUUFAkkDnob14MvHRXiyWmrawgsTu6TcIdMm/P7pDgT/swx7wbDS2y504IvXE2pTrhGErizT0D3e+vAEzLSIhpyR6aTJ1k6xZ6YKsmaMkLHygWFQfJy8IGLH/DT7kIVT0GYVGcI5W2hJ4gBFAU8LtdgGLW1rfYtaGloFbD8hptOyzLeNjNxZHYYSd6ZYkn2QLC6oD9kWD+XdwO5TuDy2OuqLHRLVgz8aP0hU0ASby4wJjET7ncjaungqrBSq2oNSh3QgrOul/IL8E2LYaMwF5xkEqi5hUT6zFTlMg/V1GzzudJJxijfHiOQio1glQgM8CETCasCyriwDy8Wy6VVEhDSOy6ONWjJo"
+  }
+}
