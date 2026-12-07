@@ -63,7 +63,9 @@ import com.nimbalyst.app.ui.navigation.DocumentSurfaceMarker
 import com.nimbalyst.app.ui.sessiondetail.ActionPickerSheet
 import com.nimbalyst.app.ui.sessiondetail.ComposeBar
 import com.nimbalyst.app.ui.sessiondetail.TurnSettingsSheet
+import com.nimbalyst.app.ui.sessiondetail.offersEffortAndThinking
 import com.nimbalyst.app.ui.sessiondetail.sameProviderModels
+import com.nimbalyst.app.ui.sessiondetail.sessionProvider
 import com.nimbalyst.app.ui.sessiondetail.turnSettingsLabel
 import com.nimbalyst.app.ui.sessiondetail.PromptPickerSheet
 import com.nimbalyst.app.ui.sessiondetail.QueuedPromptsList
@@ -360,7 +362,7 @@ fun SessionDetailScreen(
                                 }
                             )
                         }
-                        val provider = session?.provider
+                        val provider = sessionProvider(session?.provider, session?.model)
                         val model = session?.model
                         if (provider != null && model != null) {
                             if (promptList.isNotEmpty()) HorizontalDivider()
@@ -391,7 +393,7 @@ fun SessionDetailScreen(
                 .fillMaxWidth(),
             sessionId = sessionId,
             sessionTitle = sessionTitle,
-            provider = session?.provider ?: "unknown",
+            provider = sessionProvider(session?.provider, session?.model) ?: "unknown",
             model = session?.model ?: "unknown",
             mode = session?.mode ?: "agent",
             messages = messages,
@@ -442,16 +444,16 @@ fun SessionDetailScreen(
             onPaste = launchers.paste,
             onSubmit = viewModel::submit,
             onStop = viewModel::stop,
-            turnSettingsLabel = session?.let { turnSettingsLabel(it.provider, it.model, chosenTurn) },
+            turnSettingsLabel = session?.let { turnSettingsLabel(sessionProvider(it.provider, it.model), it.model, chosenTurn) },
             onOpenTurnSettings = { showTurnSettings = true }
         )
         if (showTurnSettings) {
-            val sessionProvider = session?.provider
+            val provider = sessionProvider(session?.provider, session?.model)
             TurnSettingsSheet(
-                models = sameProviderModels(availableModels, sessionProvider),
+                models = sameProviderModels(availableModels, provider),
                 sessionModel = session?.model,
                 chosen = chosenTurn,
-                showEffortAndThinking = sessionProvider == "claude-code" || sessionProvider == "openai-codex",
+                showEffortAndThinking = offersEffortAndThinking(provider),
                 onModel = { viewModel.turnSettings.chooseModel(it, session?.model) },
                 onEffort = viewModel.turnSettings::chooseEffort,
                 onThinking = viewModel.turnSettings::chooseThinking,

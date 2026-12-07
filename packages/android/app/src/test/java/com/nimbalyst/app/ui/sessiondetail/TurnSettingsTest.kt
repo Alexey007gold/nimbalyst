@@ -96,4 +96,26 @@ class TurnSettingsTest {
         assertEquals(listOf("openai-codex:gpt-5.5"), sameProviderModels(models, "openai-codex").map { it.id })
         assertEquals(emptyList<SyncedAvailableModel>(), sameProviderModels(models, null))
     }
+
+    @Test
+    fun `a session row without a provider takes it from the model id`() {
+        assertEquals("claude-code", sessionProvider(null, "claude-code:opus"))
+        assertEquals("openai-codex", sessionProvider("", "openai-codex:gpt-5.5"))
+        assertEquals("claude-code", sessionProvider("claude-code", "openai:gpt-4o"))
+        assertEquals("claude-code", sessionProvider("unknown", "claude-code:sonnet"))
+        assertNull(sessionProvider("unknown", null))
+        assertNull(sessionProvider(null, null))
+        assertNull(sessionProvider(null, "opus"))
+    }
+
+    @Test
+    fun `effort and thinking are offered for agent providers and when the provider is unknown, not for chat providers`() {
+        assertEquals(true, offersEffortAndThinking("claude-code"))
+        assertEquals(true, offersEffortAndThinking("claude-code-cli"))
+        assertEquals(true, offersEffortAndThinking("openai-codex"))
+        assertEquals(true, offersEffortAndThinking(null))
+        assertEquals(false, offersEffortAndThinking("openai"))
+        assertEquals(false, offersEffortAndThinking("claude"))
+        assertEquals(false, offersEffortAndThinking("lmstudio"))
+    }
 }

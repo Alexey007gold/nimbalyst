@@ -18,8 +18,12 @@ import com.nimbalyst.app.sync.SyncedAvailableModel
  */
 object ModelLabel {
 
+    fun resolveProvider(provider: String?, model: String?): String? =
+        provider?.takeIf { it.isNotBlank() && it != "unknown" }
+            ?: model?.takeIf { it.contains(':') }?.substringBefore(':')
+
     fun shortLabel(provider: String?, model: String?, catalog: ModelCatalog = ModelCatalog.EMPTY): String? {
-        val providerId = provider?.trim()?.takeIf { it.isNotEmpty() }
+        val providerId = resolveProvider(provider?.trim(), model?.trim())
         val modelId = model?.trim()?.takeIf { it.isNotEmpty() }
         if (modelId != null) {
             syncedLabel(providerId, modelId, catalog)?.let { return it }

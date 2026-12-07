@@ -61,6 +61,13 @@ internal fun TurnSettingsSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 2.dp, bottom = 8.dp)
             )
+            if (models.isEmpty() && !showEffortAndThinking) {
+                Text(
+                    stringResource(R.string.turn_settings_nothing),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(vertical = 12.dp)
+                )
+            }
             if (models.isNotEmpty()) {
                 Text(
                     stringResource(R.string.turn_settings_model),

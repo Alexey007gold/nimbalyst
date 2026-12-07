@@ -45,6 +45,7 @@
     <string name="turn_settings_hint">Applies to this session from your next prompt.</string>
     <string name="turn_settings_model">Model</string>
     <string name="turn_settings_unchanged">Unchanged</string>
+    <string name="turn_settings_nothing">The desktop has not sent its model list yet. Open Nimbalyst on the computer and try again.</string>
     <string name="turn_settings_done">Done</string>
     <string name="turn_settings_thinking_on">Thinking on</string>
     <string name="turn_settings_thinking_off">Thinking off</string>

@@ -67,7 +67,7 @@ fun PhaseBadge(phase: String, modifier: Modifier = Modifier) {
 fun ProviderBadge(provider: String?, model: String?, modifier: Modifier = Modifier) {
     val catalog = LocalModelCatalog.current
     val label = ModelLabel.shortLabel(provider, model, catalog) ?: return
-    CapsuleBadge(label, providerColor(provider, catalog), modifier)
+    CapsuleBadge(label, providerColor(ModelLabel.resolveProvider(provider, model), catalog), modifier)
 }
 
 /** The desktop-synced model catalog, provided at the app root from `SyncManager.modelCatalog`. */

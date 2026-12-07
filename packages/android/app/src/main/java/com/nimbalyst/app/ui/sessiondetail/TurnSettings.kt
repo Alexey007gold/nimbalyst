@@ -50,5 +50,13 @@ internal class TurnSettings {
     }
 }
 
+private val chatProviders = setOf("openai", "claude", "lmstudio", "lm-studio")
+
+internal fun sessionProvider(provider: String?, model: String?): String? =
+    provider?.takeIf { it.isNotBlank() && it != "unknown" }
+        ?: model?.substringBefore(':', "")?.takeIf { it.isNotBlank() && model.contains(':') }
+
+internal fun offersEffortAndThinking(provider: String?): Boolean = provider?.lowercase() !in chatProviders
+
 internal fun sameProviderModels(models: List<SyncedAvailableModel>, provider: String?): List<SyncedAvailableModel> =
     if (provider == null) emptyList() else models.filter { it.provider == provider }

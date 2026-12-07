@@ -3,6 +3,7 @@ package com.nimbalyst.app.ui.components
 import com.nimbalyst.app.sync.ModelCatalog
 import com.nimbalyst.app.sync.SyncedAvailableModel
 import com.nimbalyst.app.sync.SyncedProviderInfo
+import com.nimbalyst.app.ui.theme.NimbalystColors
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -22,6 +23,28 @@ class BadgeLogicTest {
         ),
         modelLabels = mapOf("claude-code:opus-4-6" to "Opus 4.6"),
     )
+
+    @Test
+    fun `the badge colour follows the provider read from the model id when the stored one is unknown`() {
+        assertEquals("claude-code", ModelLabel.resolveProvider("unknown", "claude-code:sonnet"))
+        assertEquals("claude-code", ModelLabel.resolveProvider(null, "claude-code:sonnet"))
+        assertEquals("openai", ModelLabel.resolveProvider("openai", "claude-code:sonnet"))
+        assertNull(ModelLabel.resolveProvider("unknown", "sonnet"))
+        assertNull(ModelLabel.resolveProvider(null, null))
+        assertEquals(NimbalystColors.primary, providerColor(ModelLabel.resolveProvider("unknown", "claude-code:sonnet"), catalog))
+        assertEquals(IosSystemColors.gray, providerColor(ModelLabel.resolveProvider("unknown", "sonnet"), catalog))
+    }
+
+    @Test
+    fun `a missing or placeholder provider is read from the model id`() {
+        val expected = ModelLabel.shortLabel("claude-code", "claude-code:sonnet")
+        assertEquals(expected, ModelLabel.shortLabel("unknown", "claude-code:sonnet"))
+        assertEquals(expected, ModelLabel.shortLabel(null, "claude-code:sonnet"))
+        assertEquals(expected, ModelLabel.shortLabel("", "claude-code:sonnet"))
+        assertEquals(ModelLabel.shortLabel("openai-codex", "openai-codex:gpt-5.5"), ModelLabel.shortLabel("unknown", "openai-codex:gpt-5.5"))
+        assertEquals(ModelLabel.shortLabel(null, "sonnet"), ModelLabel.shortLabel("unknown", "sonnet"))
+        assertNull(ModelLabel.shortLabel("unknown", null))
+    }
 
     @Test
     fun `labels come from the synced catalog, with or without the provider prefix and context suffix`() {

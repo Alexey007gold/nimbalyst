@@ -35,6 +35,7 @@ internal class SessionEntryDecoder(private val gson: Gson) {
 
     companion object {
         private const val TAG = "SessionEntryDecoder"
+        private const val UNKNOWN_PROVIDER = "unknown"
 
         /**
          * Returns true only when a remote draft update is newer than the last
@@ -251,7 +252,7 @@ internal class SessionEntryDecoder(private val gson: Gson) {
             titleEncrypted = if (roomTitle != null) metadata.encryptedTitle else existing.titleEncrypted,
             titleIv = if (roomTitle != null) metadata.titleIv else existing.titleIv,
             titleDecrypted = titleDecrypted ?: existing.titleDecrypted,
-            provider = metadata.provider ?: existing.provider,
+            provider = metadata.provider?.takeUnless { it == UNKNOWN_PROVIDER } ?: existing.provider,
             model = metadata.model ?: existing.model,
             mode = metadata.mode ?: existing.mode,
             isExecuting = metadata.isExecuting ?: existing.isExecuting,
@@ -262,7 +263,7 @@ internal class SessionEntryDecoder(private val gson: Gson) {
                 else -> metadata.pendingExecution ?: existing.pendingExecution
             },
             updatedAt = metadata.updatedAt?.takeIf { applyUpdatedAt } ?: existing.updatedAt,
-            createdAt = metadata.createdAt ?: existing.createdAt,
+            createdAt = metadata.createdAt?.takeIf { it > 0 } ?: existing.createdAt,
             phase = clientMetadata?.phase ?: existing.phase,
             tagsJson = clientMetadata?.tags?.takeIf { it.isNotEmpty() }?.let(gson::toJson) ?: existing.tagsJson,
             hasQueuedPrompts = clientMetadata?.hasPendingPrompt ?: existing.hasQueuedPrompts,

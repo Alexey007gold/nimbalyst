@@ -66,6 +66,38 @@ class SessionEntryDecoderTest {
     }
 
     @Test
+    fun `placeholder provider and creation time from a room that was never given them do not overwrite the index row`() {
+        fun metadata(json: String) = gson.fromJson(json, SessionRoomMetadata::class.java)
+        val indexed = decode(entryJson(""","provider":"claude-code","model":"claude-code:sonnet"""")).copy(createdAt = 1_796_573_940_427)
+
+        val merged = decoder.mergeRoomMetadata(
+            indexed,
+            metadata("""{"provider":"unknown","createdAt":0,"updatedAt":1796590656507}"""),
+            crypto
+        )
+
+        assertEquals("claude-code", merged.provider)
+        assertEquals("claude-code:sonnet", merged.model)
+        assertEquals(1_796_573_940_427, merged.createdAt)
+    }
+
+    @Test
+    fun `a real provider and creation time from the room still apply`() {
+        fun metadata(json: String) = gson.fromJson(json, SessionRoomMetadata::class.java)
+        val indexed = decode(entryJson(""","provider":"claude-code","model":"claude-code:sonnet"""")).copy(createdAt = 1_000)
+
+        val merged = decoder.mergeRoomMetadata(
+            indexed,
+            metadata("""{"provider":"openai-codex","model":"openai-codex:gpt-5.5","createdAt":2000}"""),
+            crypto
+        )
+
+        assertEquals("openai-codex", merged.provider)
+        assertEquals("openai-codex:gpt-5.5", merged.model)
+        assertEquals(2000L, merged.createdAt)
+    }
+
+    @Test
     fun `project config decodes commands and actions, and a project without config keeps neither`() {
         val config = crypto.encrypt(
             """{"commands":[{"name":"review","description":"Review","source":"project"}],"lastCommandsUpdate":1,
