@@ -584,6 +584,7 @@ class SyncManagerApiTest {
         manager.connectIfConfigured()
         index = factory.sockets.last().also { it.open() }
         withTimeout(10_000) { manager.awaitIngestionIdle() }
+        assertNull("the reconnect answers the transport banner", manager.syncError.value)
 
         assertTrue("metadata waits for index catch-up", sent("indexClientMetadataPatch").isEmpty())
         assertTrue("archive waits for index catch-up", sent("sessionControl").isEmpty())

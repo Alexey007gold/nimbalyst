@@ -432,6 +432,7 @@ class SyncManager internal constructor(
 
     /** Called on every index (re)connect, including after a token refresh. */
     private fun onIndexConnected() {
+        errors.clear(SyncErrorKind.TRANSPORT)
         notificationManager.state.value.deviceToken?.let(::registerPushToken)
         startReplication()
         startJwtRefreshTimer()
