@@ -131,8 +131,16 @@ describe('tree navigation atoms', () => {
     expect(store.get(sessionListRootAtom).map((r) => r.id)).not.toContain('foreign');
     // A child fetch for a project the window has since left must not land in this list.
     window.electronAPI.invoke = vi.fn(async () => ({ success: true, children: [row('late-child', 'other-root', { workspaceId: '/other' })] }));
-    await store.set(loadSessionChildrenAtom, { parentSessionId: 'other-root', workspacePath: '/other' });
+    expect(await store.set(loadSessionChildrenAtom, { parentSessionId: 'other-root', workspacePath: '/other' })).toBeNull();
     expect(store.get(sessionRegistryAtom).has('late-child')).toBe(false);
+  });
+  it('reports a failed children fetch as not applied, so the workstream panel retries instead of showing "Loading sessions..." forever', async () => {
+    window.electronAPI.invoke = vi.fn(async () => ({ success: false }));
+    expect(await store.set(loadSessionChildrenAtom, { parentSessionId: 'root', workspacePath: '/project' })).toBeNull();
+    window.electronAPI.invoke = vi.fn(async () => { throw new Error('ipc down'); });
+    expect(await store.set(loadSessionChildrenAtom, { parentSessionId: 'root', workspacePath: '/project' })).toBeNull();
+    window.electronAPI.invoke = vi.fn(async () => ({ success: true, children: [] }));
+    expect(await store.set(loadSessionChildrenAtom, { parentSessionId: 'root', workspacePath: '/project' })).toEqual([]);
   });
   it.each(['target', null])('keeps an active grandchild selected at its new tree root after moving its parent to %s', async (newParentId) => {
     rows.push(row('target', null, {worktreeId: 'tree'}));

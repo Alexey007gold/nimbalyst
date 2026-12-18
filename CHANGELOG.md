@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 <!-- Bug fixes go here -->
 - Changing the model, effort or mode of a session you control on another desktop now takes effect on that desktop instead of only changing the picker.
+- Switching projects in the rail no longer leaves a workstream stuck on "Loading sessions..." until you click one of its sessions.
 - Android shows new messages in a session resumed after more than a week idle, after the history it already had, instead of stopping at the last message it cached.
 - The Android "Sync interrupted" banner goes away by itself once the connection is back, instead of staying until you tap Try again.
 - On Windows, looking up PATH for agents, terminals and git no longer runs two registry commands on the main thread each time. The value is read once at startup and refreshed in the background.

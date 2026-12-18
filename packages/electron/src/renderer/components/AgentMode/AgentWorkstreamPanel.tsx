@@ -1115,8 +1115,10 @@ export const AgentWorkstreamPanel = React.memo(React.forwardRef<AgentWorkstreamP
     if (sessionParentId === null) {
       // This is a root session - load its children
       // console.log('[AgentWorkstreamPanel] Loading children for root session:', workstreamId);
-      loadSessionChildren({ parentSessionId: workstreamId, workspacePath });
       childrenLoadedRef.current.add(workstreamId);
+      loadSessionChildren({ parentSessionId: workstreamId, workspacePath }).then((childIds) => {
+        if (childIds === null) childrenLoadedRef.current.delete(workstreamId);
+      });
     }
   }, [workstreamId, workspacePath, sessionDataLoaded, sessionParentId, workstreamStatesLoaded, loadSessionChildren]);
 

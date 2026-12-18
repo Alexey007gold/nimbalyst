@@ -1258,7 +1258,7 @@ export const sessionParentIdAtom = atomFamily((_sessionId: string) =>
  */
 export const loadSessionChildrenAtom = atom(
   null,
-  async (get, set, { parentSessionId, workspacePath }: { parentSessionId: string; workspacePath: string }) => {
+  async (get, set, { parentSessionId, workspacePath }: { parentSessionId: string; workspacePath: string }): Promise<string[] | null> => {
     // console.log('[loadSessionChildrenAtom] Called with:', { parentSessionId, workspacePath });
     if (!parentSessionId || !workspacePath || !window.electronAPI) {
       // console.log('[loadSessionChildrenAtom] Early return - missing params');
@@ -1275,7 +1275,7 @@ export const loadSessionChildrenAtom = atom(
       // console.log('[loadSessionChildrenAtom] IPC result:', result);
       // The window may have switched projects while this was in flight.
       const listWorkspace = get(sessionListWorkspaceAtom);
-      if (listWorkspace && listWorkspace !== workspacePath) return [];
+      if (listWorkspace && listWorkspace !== workspacePath) return null;
       if (result.success && Array.isArray(result.children)) {
         const childIds = result.children.map((c: any) => c.id);
         // console.log('[loadSessionChildrenAtom] Setting children:', childIds);
@@ -1320,7 +1320,7 @@ export const loadSessionChildrenAtom = atom(
       console.error(`[sessions] Failed to load children for session ${parentSessionId}:`, error);
     }
 
-    return [];
+    return null;
   }
 );
 
