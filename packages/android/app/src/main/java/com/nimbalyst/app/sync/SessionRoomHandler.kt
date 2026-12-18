@@ -33,6 +33,7 @@ internal class SessionRoomHandler(
 ) {
     private val awaitingRow = ConcurrentHashMap<String, Job>()
     private val lastMetadataUpdatedAt = ConcurrentHashMap<String, Long>()
+    private val resumeChecks = ConcurrentHashMap.newKeySet<String>()
 
     suspend fun handle(message: String, sessionId: String) {
         when (val type = gson.parseOrNull<ServerMessageEnvelope>(message, TAG)?.type) {
@@ -46,7 +47,9 @@ internal class SessionRoomHandler(
     }
 
     suspend fun requestSync(sessionId: String, explicitSinceSeq: Int? = null) {
-        val sinceSeq = explicitSinceSeq ?: repository.syncState(sessionId)?.lastSequence
+        resumeChecks.remove(sessionId)
+        val watermark = repository.syncState(sessionId)?.lastSequence?.takeIf { it > 0 }
+        val sinceSeq = explicitSinceSeq ?: watermark?.let { resumeChecks.add(sessionId); it - 1 }
         val effectiveSinceSeq = sinceSeq?.takeIf { it > 0 }
         Log.d(TAG, "[requestSync] sessionId=$sessionId sinceSeq=$effectiveSinceSeq")
         send(sessionId, gson.toJson(SessionSyncRequest(sinceSeq = effectiveSinceSeq)))
@@ -57,6 +60,12 @@ internal class SessionRoomHandler(
         val response = gson.parseOrNull<SessionSyncResponse>(message, TAG) ?: return
         Log.d(TAG, "[syncResponse] ${response.messages.size} messages, hasMore=${response.hasMore} for $sessionId")
         response.metadata?.let { mergeMetadata(sessionId, it, crypto) }
+
+        val resumed = resumeChecks.remove(sessionId)
+        if ((resumed && response.messages.isEmpty()) || restartedRoom(sessionId, response.messages)) {
+            restartHistory(sessionId)
+            return
+        }
 
         val decryptedMessages = response.messages.mapNotNull { decoder.decodeMessage(it, sessionId, crypto) }
         // The page covers every row the server returned, readable or not:
@@ -88,7 +97,11 @@ internal class SessionRoomHandler(
     private suspend fun handleMessageBroadcast(message: String, sessionId: String) {
         val crypto = crypto() ?: return
         val broadcast = gson.parseOrNull<MessageBroadcast>(message, TAG) ?: return
-        val decrypted = decoder.decodeMessage(broadcast.message, sessionId, crypto) ?: return
+        if (restartedRoom(sessionId, listOf(broadcast.message))) {
+            restartHistory(sessionId)
+            return
+        }
+        val decrypted =decoder.decodeMessage(broadcast.message, sessionId, crypto) ?: return
         val persisted = repository.persistSessionMessages(
             sessionId = sessionId,
             messages = listOf(decrypted),
@@ -115,8 +128,18 @@ internal class SessionRoomHandler(
         lookup(sessionId)
     }
 
+    private suspend fun restartedRoom(sessionId: String, entries: List<ServerMessageEntry>): Boolean =
+        repository.roomRenumbered(sessionId, entries.map { it.sequence }, entries.map { it.id })
+
+    private suspend fun restartHistory(sessionId: String) {
+        Log.i(TAG, "Room for $sessionId no longer matches the cached transcript; keeping the cache and fetching the room again")
+        repository.restartSessionHistory(sessionId)
+        requestSync(sessionId)
+    }
+
     /** Another account may connect next. */
     fun clear() {
+        resumeChecks.clear()
         awaitingRow.values.forEach { it.cancel() }
         awaitingRow.clear()
         lastMetadataUpdatedAt.clear()

@@ -212,6 +212,18 @@ class NimbalystRepository(
         }
     }
 
+    suspend fun roomRenumbered(sessionId: String, sequences: List<Int>, ids: List<String>): Boolean =
+        sequences.isNotEmpty() && database.messageDao().hasOtherRowsAtSequences(sessionId, sequences, ids)
+
+    suspend fun restartSessionHistory(sessionId: String) {
+        database.withTransaction {
+            database.messageDao().shiftBelowExisting(sessionId)
+            database.syncStateDao().getByRoomId(sessionId)?.let {
+                database.syncStateDao().upsert(it.copy(lastCursor = null, lastSequence = 0))
+            }
+        }
+    }
+
     suspend fun replaceRemoteQueuedPrompts(
         sessionId: String,
         prompts: List<QueuedPromptEntity>

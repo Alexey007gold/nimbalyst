@@ -21,4 +21,16 @@ interface MessageDao {
 
     @Upsert
     suspend fun upsertAll(messages: List<MessageEntity>)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM messages WHERE sessionId = :sessionId AND sequence IN (:sequences) AND id NOT IN (:ids))")
+    suspend fun hasOtherRowsAtSequences(sessionId: String, sequences: List<Int>, ids: List<String>): Boolean
+
+    @Query(
+        """
+        UPDATE messages SET sequence = sequence -
+            (SELECT MAX(sequence) - MIN(sequence) + 1 FROM messages WHERE sessionId = :sessionId)
+        WHERE sessionId = :sessionId
+        """
+    )
+    suspend fun shiftBelowExisting(sessionId: String)
 }

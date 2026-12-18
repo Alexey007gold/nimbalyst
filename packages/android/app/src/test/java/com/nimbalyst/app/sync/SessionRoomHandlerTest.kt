@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -69,9 +70,9 @@ class SessionRoomHandlerTest {
         db.close()
     }
 
-    private fun message(sequence: Int) = JsonObject().apply {
+    private fun message(sequence: Int, id: String = "m$sequence") = JsonObject().apply {
         val content = crypto.encrypt("""{"n":$sequence}""")
-        addProperty("id", "m$sequence")
+        addProperty("id", id)
         addProperty("sequence", sequence)
         addProperty("createdAt", sequence.toLong())
         addProperty("source", "claude-code")
@@ -80,17 +81,20 @@ class SessionRoomHandlerTest {
         addProperty("iv", content.iv)
     }
 
-    private fun page(range: IntRange, hasMore: Boolean) = JsonObject().apply {
+    private fun page(range: IntRange, hasMore: Boolean, idPrefix: String = "m") = JsonObject().apply {
         addProperty("type", "syncResponse")
-        add("messages", JsonArray().apply { range.forEach { add(message(it)) } })
+        add("messages", JsonArray().apply { range.forEach { add(message(it, "$idPrefix$it")) } })
         addProperty("hasMore", hasMore)
         if (hasMore) addProperty("cursor", range.last.toString())
     }.toString()
 
-    private fun live(sequence: Int) = JsonObject().apply {
+    private fun live(sequence: Int, id: String = "m$sequence") = JsonObject().apply {
         addProperty("type", "messageBroadcast")
-        add("message", message(sequence))
+        add("message", message(sequence, id))
     }.toString()
+
+    private suspend fun transcriptIds(): List<String> =
+        db.messageDao().observeMessagesForSession("s1").first().map { it.id }
 
     private fun lastRequestedSeq(): Int? = JsonParser.parseString(sent.last()).asJsonObject
         .get("sinceSeq")?.takeUnless { it.isJsonNull }?.asInt
@@ -114,8 +118,39 @@ class SessionRoomHandlerTest {
         handler.handle(page(7..9, hasMore = false), "s1")
         // A reconnect resumes from contiguous history, never from past a gap.
         handler.requestSync("s1")
-        assertEquals(9, lastRequestedSeq())
+        assertEquals("resume re-reads the last stored row", 8, lastRequestedSeq())
         assertEquals(10, repository.messageCount("s1"))
+    }
+
+    @Test
+    fun `a transcript the server dropped and restarted is appended after the cached history`() = runBlocking {
+        seedSession()
+        handler.handle(page(1..5, hasMore = false), "s1")
+
+        handler.requestSync("s1")
+        handler.handle(page(IntRange.EMPTY, hasMore = false), "s1")
+        assertEquals("the room no longer has row 5, so history is requested from the start", null, lastRequestedSeq())
+
+        handler.handle(page(1..2, hasMore = false, idPrefix = "n"), "s1")
+        assertEquals(listOf("m1", "m2", "m3", "m4", "m5", "n1", "n2"), transcriptIds())
+        handler.requestSync("s1")
+        assertEquals(1, lastRequestedSeq())
+    }
+
+    @Test
+    fun `a restarted room reusing cached sequences is fetched again instead of dropped`() = runBlocking {
+        seedSession()
+        handler.handle(page(1..5, hasMore = false), "s1")
+
+        handler.handle(live(3, id = "n3"), "s1")
+        assertEquals(null, lastRequestedSeq())
+
+        handler.handle(page(1..4, hasMore = false, idPrefix = "n"), "s1")
+        assertEquals(listOf("m1", "m2", "m3", "m4", "m5", "n1", "n2", "n3", "n4"), transcriptIds())
+
+        handler.handle(live(2, id = "o2"), "s1")
+        handler.handle(page(1..2, hasMore = false, idPrefix = "o"), "s1")
+        assertEquals(listOf("m1", "m2", "m3", "m4", "m5", "n1", "n2", "n3", "n4", "o1", "o2"), transcriptIds())
     }
 
     @Test
