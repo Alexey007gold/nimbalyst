@@ -48,7 +48,19 @@ it("pins the shipped v1 derivation, including bigint filesystem identifiers", ()
   expect(directoryDeviceId(dir, account)).toBe("dd03be89aba367f9072926c7d3ed7c4c");
   expect(directoryDeviceId(dir, asPersonalMemberId("other-account"))).not.toBe(directoryDeviceId(dir, account));
   stat.mockReturnValue({ dev: 16777235n, ino: 9007199254740993n } as fs.BigIntStats);
-  expect(directoryDeviceId(dir, account)).not.toBe("dd03be89aba367f9072926c7d3ed7c4c");
+  expect(directoryDeviceId(dir, account), "macOS renumbers the volume on reboot").toBe("dd03be89aba367f9072926c7d3ed7c4c");
+});
+
+it("keeps each account's identity when the volume is renumbered between switches", () => {
+  const dir = root();
+  writeFileSync(join(dir, "computer-identity"), "12345678-1234-4234-8234-123456789abc");
+  const stat = vi.spyOn(fs, "statSync");
+  stat.mockReturnValue({ dev: 16777234n, ino: 12345n } as fs.BigIntStats);
+  const first = directoryDeviceId(dir, account);
+  const other = directoryDeviceId(dir, asPersonalMemberId("other-account"));
+  stat.mockReturnValue({ dev: 16777232n, ino: 12345n } as fs.BigIntStats);
+  expect(directoryDeviceId(dir, account)).toBe(first);
+  expect(directoryDeviceId(dir, asPersonalMemberId("other-account"))).toBe(other);
 });
 
 it("shares identity through symlinks and directory moves, but separates copied profiles", () => {

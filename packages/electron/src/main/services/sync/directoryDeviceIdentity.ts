@@ -7,6 +7,7 @@ import {
   openSync,
   readFileSync,
   realpathSync,
+  renameSync,
   statSync,
   unlinkSync,
   writeFileSync,
@@ -69,7 +70,13 @@ export function directoryDeviceId(
   // and same-filesystem directory renames preserve it. A cross-volume copy or
   // restore is a new installation; session ownership is never rewritten here.
   const { dev, ino } = statSync(directory, { bigint: true });
-  return createHash("sha256")
+  const pin = join(
+    directory,
+    `computer-identity-${createHash("sha256").update(personalMemberId).digest("hex").slice(0, 16)}.pin`
+  );
+  const pinned = readPinnedIdForInode(pin, String(ino));
+  if (pinned) return pinned;
+  const id = createHash("sha256")
     .update(
       JSON.stringify([
         "computer-v1",
@@ -81,4 +88,24 @@ export function directoryDeviceId(
     )
     .digest("hex")
     .slice(0, 32);
+  const candidate = `${pin}.${randomUUID()}.tmp`;
+  writeFileSync(candidate, JSON.stringify([String(ino), id]), { mode: 0o600 });
+  renameSync(candidate, pin);
+  return id;
+}
+
+function readPinnedIdForInode(pin: string, ino: string): string | undefined {
+  let raw: string;
+  try {
+    raw = readFileSync(pin, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+  try {
+    const [pinnedIno, id] = JSON.parse(raw);
+    return pinnedIno === ino && /^[0-9a-f]{32}$/.test(id) ? id : undefined;
+  } catch {
+    return undefined;
+  }
 }

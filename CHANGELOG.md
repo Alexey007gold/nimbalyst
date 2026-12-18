@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Switching projects in the rail no longer leaves a workstream stuck on "Loading sessions..." until you click one of its sessions.
 - Android shows new messages in a session resumed after more than a week idle, after the history it already had, instead of stopping at the last message it cached.
 - The Android "Sync interrupted" banner goes away by itself once the connection is back, instead of staying until you tap Try again.
+- A Mac no longer shows up as an extra, offline computer on your phone after it restarts.
 - On Windows, looking up PATH for agents, terminals and git no longer runs two registry commands on the main thread each time. The value is read once at startup and refreshed in the background.
 - A binary file without its own viewer shows a warning instead of opening as text, where a save could overwrite it. This also applies to text with NUL characters near its start and to text files over 256 MB.
 - The check before a save no longer reports a file as changed on disk because it has a UTF-8 byte-order mark or is in UTF-16 or Latin-1. The save writes the file as UTF-8.
