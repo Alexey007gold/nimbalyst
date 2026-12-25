@@ -56,6 +56,7 @@ import {
 import {
   initWorkstreamState,
   loadWorkstreamStates,
+  workstreamStatesLoadedAtom,
   workstreamStateAtom,
   workstreamActiveChildAtom,
   workstreamFilesSidebarVisibleAtom,
@@ -278,7 +279,7 @@ export const AgentMode = forwardRef<AgentModeRef, AgentModeProps>(function Agent
     initSessionEditors(workspacePath);
     // Initialize unified workstream state
     initWorkstreamState(workspacePath);
-    loadWorkstreamStates(workspacePath);
+    if (!store.get(workstreamStatesLoadedAtom)) loadWorkstreamStates(workspacePath);
     // Notify parent that component is ready
     onReady?.();
   }, [workspacePath, onReady]);

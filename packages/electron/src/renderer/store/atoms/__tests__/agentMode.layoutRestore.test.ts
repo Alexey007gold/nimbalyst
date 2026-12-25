@@ -30,7 +30,7 @@ function openProject(path: string) {
 /** Main process stub: `workspace:get-state` answers through `getState`, everything else succeeds. */
 function installWindow(
   sessionsByProject: Record<string, string[]>,
-  getState: (workspacePath: string) => Promise<unknown>,
+  getState: (workspacePath: string, options?: { pruneMcpAppTabs?: boolean }) => Promise<unknown>,
 ) {
   Object.assign(window, {
     electronAPI: {
@@ -47,7 +47,7 @@ function installWindow(
             .find((project) => sessionsByProject[project].includes(args[0] as string));
           return { success: true, session: owner ? { id: args[0], workspacePath: owner } : null };
         }
-        if (channel === 'workspace:get-state') return getState(args[0] as string);
+        if (channel === 'workspace:get-state') return getState(args[0] as string, args[1] as { pruneMcpAppTabs?: boolean });
         return { success: true };
       }),
       on: vi.fn(() => () => {}),
@@ -75,9 +75,6 @@ describe('initAgentModeLayout selection restore', () => {
     store.set(openProjectsAtom, [openProject(PROJECT_A), openProject(PROJECT_B)]);
     store.set(activeWorkspacePathAtom, PROJECT_B);
     initWorkstreamState(PROJECT_B);
-    // A window that already shows a project has loaded its workstream states.
-    // On a cold window the notification path would also wait for the held
-    // `workspace:get-state` below.
     store.set(workstreamStatesLoadedAtom, true);
     store.set(selectedWorkstreamAtom(PROJECT_A), { type: 'session', id: 'session-a-old' });
   });
@@ -93,7 +90,8 @@ describe('initAgentModeLayout selection restore', () => {
     const restore = heldRestore('session-a-old');
     installWindow(
       { [PROJECT_A]: ['session-a', 'session-a-old'], [PROJECT_B]: [] },
-      (workspacePath) => (workspacePath === PROJECT_A ? restore.persisted : Promise.resolve({})),
+      (workspacePath, options) =>
+        (workspacePath === PROJECT_A && !options?.pruneMcpAppTabs ? restore.persisted : Promise.resolve({})),
     );
     // Stand-in for the rail effect in App.tsx, which restores the layout of
     // whichever project becomes active.

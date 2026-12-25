@@ -1374,27 +1374,29 @@ function schedulePersist(workstreamId: string): void {
   }
 
   // Schedule persistence
-  const timer = setTimeout(async () => {
-    persistTimers.delete(workstreamId);
-
-    try {
-      const state = store.get(workstreamStateAtom(workstreamId));
-      // console.log(`[workstreamState] Persisting workstream ${workstreamId}:`, JSON.stringify(state));
-      // Send only this workstream's entry. Reading the whole workspace state
-      // here and spreading every other entry back made each persist cost a
-      // multi-megabyte round trip once enough workstreams had accumulated.
-      await window.electronAPI.invoke('workspace:set-workstream-state', {
-        workspacePath,
-        workstreamId,
-        state,
-      });
-      // console.log(`[workstreamState] Persist complete for ${workstreamId}`);
-    } catch (err) {
-      console.error('[workstreamState] Failed to persist state:', err);
-    }
-  }, 500);
+  const timer = setTimeout(() => saveScheduledState(workspacePath, workstreamId), 500);
 
   persistTimers.set(workstreamId, timer);
+}
+
+async function saveScheduledState(workspacePath: string, workstreamId: string): Promise<void> {
+  clearTimeout(persistTimers.get(workstreamId));
+  persistTimers.delete(workstreamId);
+  if (isLoadingWorkstreamStates(workspacePath)) return;
+
+  try {
+    const state = store.get(workstreamStateAtom(workstreamId));
+    // Send only this workstream's entry. Reading the whole workspace state
+    // here and spreading every other entry back made each persist cost a
+    // multi-megabyte round trip once enough workstreams had accumulated.
+    await window.electronAPI.invoke('workspace:set-workstream-state', {
+      workspacePath,
+      workstreamId,
+      state,
+    });
+  } catch (err) {
+    console.error('[workstreamState] Failed to persist state:', err);
+  }
 }
 
 // ============================================================
@@ -1429,7 +1431,7 @@ export async function appendResourceToSavedWorkstream(
 }
 
 /** Project whose states are being read by `loadWorkstreamStates`, and appends that landed meanwhile. */
-let loadingWorkspacePath: string | null = null;
+let statesLoad: { workspacePath: string; done: Promise<void> } | null = null;
 let appendsDuringLoad: Array<{ workstreamId: string; resourceId: string; matchBaseUri?: string }> = [];
 
 function sameProjectPath(a: string | null, b: string | null): boolean {
@@ -1439,7 +1441,7 @@ function sameProjectPath(a: string | null, b: string | null): boolean {
 
 /** True while this window is reading `workspacePath`'s saved workstream states. */
 export function isLoadingWorkstreamStates(workspacePath: string): boolean {
-  return sameProjectPath(loadingWorkspacePath, workspacePath);
+  return sameProjectPath(statesLoad?.workspacePath ?? null, workspacePath);
 }
 
 /**
@@ -1473,20 +1475,33 @@ export function applyAppendedWorkstreamResource(
  * Call this when workspace path is known.
  */
 export function initWorkstreamState(workspacePath: string): void {
+  if (currentWorkspacePath === workspacePath) return;
+  if (currentWorkspacePath) {
+    for (const workstreamId of [...persistTimers.keys()]) void saveScheduledState(currentWorkspacePath, workstreamId);
+  }
   currentWorkspacePath = workspacePath;
+  statesLoad = null;
+  store.set(workstreamStatesLoadedAtom, false);
 }
 
 /**
  * Load all saved workstream states from workspace state.
  * Call this on app startup or workspace open.
  */
-export async function loadWorkstreamStates(workspacePath: string): Promise<void> {
-  currentWorkspacePath = workspacePath;
-  loadingWorkspacePath = workspacePath;
+export function loadWorkstreamStates(workspacePath: string): Promise<void> {
+  initWorkstreamState(workspacePath);
+  if (statesLoad) return statesLoad.done;
   appendsDuringLoad = [];
+  const load = { workspacePath, done: Promise.resolve() };
+  statesLoad = load;
+  load.done = readWorkstreamStates(workspacePath, () => statesLoad === load);
+  return load.done;
+}
 
+async function readWorkstreamStates(workspacePath: string, isCurrent: () => boolean): Promise<void> {
   try {
     const workspaceState = await window.electronAPI.invoke('workspace:get-state', workspacePath, { pruneMcpAppTabs: true });
+    if (!isCurrent()) return;
     // console.log('[workstreamState] Full workspace state:', JSON.stringify(workspaceState, null, 2));
 
     // Load workstream states
@@ -1500,13 +1515,11 @@ export async function loadWorkstreamStates(workspacePath: string): Promise<void>
     }
     store.set(workstreamStatesAtom, map);
     store.set(workstreamStatesLoadedAtom, true);
-    if (loadingWorkspacePath === workspacePath) {
-      loadingWorkspacePath = null;
-      const pending = appendsDuringLoad;
-      appendsDuringLoad = [];
-      for (const a of pending) {
-        applyAppendedWorkstreamResource(workspacePath, a.workstreamId, a.resourceId, a.matchBaseUri);
-      }
+    statesLoad = null;
+    const pending = appendsDuringLoad;
+    appendsDuringLoad = [];
+    for (const a of pending) {
+      applyAppendedWorkstreamResource(workspacePath, a.workstreamId, a.resourceId, a.matchBaseUri);
     }
 
     // console.log('[workstreamState] Loaded states for', map.size, 'workstreams');
@@ -1521,7 +1534,8 @@ export async function loadWorkstreamStates(workspacePath: string): Promise<void>
     // console.log('[workstreamState] Loaded active sessions for', worktreeMap.size, 'worktrees');
   } catch (err) {
     console.error('[workstreamState] Failed to load states:', err);
-    if (loadingWorkspacePath === workspacePath) loadingWorkspacePath = null;
+    if (!isCurrent()) return;
+    statesLoad = null;
     // Still mark as loaded so UI doesn't hang
     store.set(workstreamStatesLoadedAtom, true);
   }

@@ -66,6 +66,7 @@ import { LayoutControls } from '../UnifiedAI/LayoutControls';
 import { ActiveSessionMcpStatusChip } from '../AgenticCoding/McpSessionStatusChip';
 import { WorktreeIcon } from '../common/WorktreeIcon';
 import { toggleWorkstreamHeaderPin } from './workstreamHeaderPin';
+import { useLoadWorkstream } from './useLoadWorkstream';
 import {
   worktreeRecordAtom,
   setWorktreeRecordAtom,
@@ -79,10 +80,7 @@ import {
   sessionArchivedAtom,
   sessionStoreAtom,
   sessionRegistryAtom,
-  sessionParentIdDerivedAtom,
   sessionWorktreeIdAtom,
-  loadSessionChildrenAtom,
-  loadSessionDataAtom,
   updateSessionStoreAtom,
   setActiveSessionInWorkstreamAtom,
   refreshSessionListAtom,
@@ -103,7 +101,6 @@ import {
   setWorkstreamSessionChatIdAtom,
   toggleWorkstreamFilesSidebarAtom,
   loadWorkstreamState,
-  workstreamStatesLoadedAtom,
   workstreamWorktreePathAtom,
   workstreamActiveFileAtom,
   type WorkstreamLayoutMode,
@@ -861,7 +858,6 @@ export const AgentWorkstreamPanel = React.memo(React.forwardRef<AgentWorkstreamP
   // Worktree state - read cached worktree path from atom (available synchronously on remount)
   const worktreePath = useAtomValue(workstreamWorktreePathAtom(workstreamId));
   const setWorkstreamState = useSetAtom(workstreamStateAtom(workstreamId));
-  const sessionParentId = useAtomValue(sessionParentIdDerivedAtom(workstreamId));
   const sessionWorktreeId = useAtomValue(sessionWorktreeIdAtom(workstreamId));
   const worktreeRecord = useAtomValue(worktreeRecordAtom(sessionWorktreeId ?? NO_WORKTREE_KEY));
   const setWorktreeRecord = useSetAtom(setWorktreeRecordAtom);
@@ -1062,65 +1058,7 @@ export const AgentWorkstreamPanel = React.memo(React.forwardRef<AgentWorkstreamP
     previouslyHadTabs.current = hasTabs;
   }, [hasTabs, workstreamId, setLayoutMode]);
 
-  // Load session data and children when workstream changes
-  // This is critical for workstreams with child sessions to work properly
-  const loadSessionData = useSetAtom(loadSessionDataAtom);
-  const loadSessionChildren = useSetAtom(loadSessionChildrenAtom);
-
-  // Get session data to check if it's been loaded
-  const sessionDataLoaded = useAtomValue(sessionStoreAtom(workstreamId));
-
-  // Wait for workstream states to be loaded from disk before loading children
-  // This prevents race conditions where children load before persisted activeChildId is restored
-  const workstreamStatesLoaded = useAtomValue(workstreamStatesLoadedAtom);
-
-  // Track which workstreams have had their children loaded to prevent re-loading
-  // on session data updates (which would reset activeChildId and cause focus stealing)
-  const childrenLoadedRef = useRef<Set<string>>(new Set());
-
-  useEffect(() => {
-    if (!workstreamId || !workspacePath) return;
-
-    // Load session data if not already loaded
-    // sessionDataLoaded is null when no data has been fetched yet
-    if (sessionDataLoaded === null) {
-      // console.log('[AgentWorkstreamPanel] Session data not loaded, fetching for:', workstreamId);
-      loadSessionData({ sessionId: workstreamId, workspacePath });
-    }
-  }, [workstreamId, workspacePath, sessionDataLoaded, loadSessionData]);
-
-  useEffect(() => {
-    // Wait for both session data AND workstream states to be loaded before loading children
-    // This ensures persisted activeChildId is available when loadSessionChildrenAtom runs
-    if (!workstreamId || !workspacePath || sessionDataLoaded === null || !workstreamStatesLoaded) {
-      // console.log('[AgentWorkstreamPanel] Children effect - waiting for:', {
-      //   workstreamId: !!workstreamId,
-      //   workspacePath: !!workspacePath,
-      //   sessionDataLoaded: sessionDataLoaded !== null,
-      //   workstreamStatesLoaded,
-      // });
-      return;
-    }
-
-    // Only load children once per workstream to prevent focus stealing
-    // When session data updates (e.g., new messages), we don't want to reload children
-    // because loadSessionChildrenAtom resets activeChildId which causes the active tab to change
-    if (childrenLoadedRef.current.has(workstreamId)) {
-      return;
-    }
-
-    // Load child sessions for this workstream
-    // This populates sessionChildrenAtom which workstreamSessionsAtom depends on
-    // sessionParentId === null means this IS a root session (not a child of another session)
-    if (sessionParentId === null) {
-      // This is a root session - load its children
-      // console.log('[AgentWorkstreamPanel] Loading children for root session:', workstreamId);
-      childrenLoadedRef.current.add(workstreamId);
-      loadSessionChildren({ parentSessionId: workstreamId, workspacePath }).then((childIds) => {
-        if (childIds === null) childrenLoadedRef.current.delete(workstreamId);
-      });
-    }
-  }, [workstreamId, workspacePath, sessionDataLoaded, sessionParentId, workstreamStatesLoaded, loadSessionChildren]);
+  useLoadWorkstream(workstreamId, workspacePath);
 
   // Resolve the worktree if this is a worktree session and not yet cached.
   // `worktreePath` is persisted with the workstream, but the record (name, pin
