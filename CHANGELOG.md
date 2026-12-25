@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - After 200 AI prompts, the tips in a new session can include a request to star Nimbalyst on GitHub, with a "No thanks" option that retires it.
 - Delegate tasks from one chosen orchestration project to selected target projects, follow up with the sessions it creates, and receive their final reports. Configure this in Settings > Project Permissions > Project Orchestration. Not available for OpenCode sessions.
 - Command palette (Cmd/Ctrl+Shift+P): menu commands, extension commands and individual settings in one compact list, shown in full when it opens and narrowed as you type. Many on/off settings and simple choices can be changed without leaving it, and the rest open at the control in Settings.
+- Window > Remote Machines lists your other desktops, lets you browse their projects and any folder on their disk, and starts Claude sessions there that you can follow, prompt, cancel and answer from the desktop you are using; a folder the other desktop has never trusted is approved from your side, where you also choose how much the agent may do in it without asking, and a folder it has no window for is added to its open window's project list without changing what that window shows.
+- Settings > Advanced can turn off automatic update checks and downloads; Help > Check for Updates still works when it is off.
+- Android sessions have a model, effort and thinking control that changes the session on the desktop from your next prompt.
+- Android shows each computer's own projects, including Windows computers, can browse that computer's folders to start a session in any of them, lets you choose effort and thinking mode for the new session, and answers that computer's folder-trust prompt.
+- Settings > Account can share this desktop's sync key with another desktop by QR or code, so both read each other's synced sessions; the joining desktop keeps its previous key and republishes its recent sessions under the shared one.
 
 ### Changed
 <!-- Changes to existing functionality go here -->
@@ -21,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Remote hosts (alpha): an older Nimbalyst no longer opens or rewrites a host's saved state written by a newer version. That host shows as unavailable there and can be removed.
 - Remote hosts (alpha): a host can have several folders. Add or remove a folder on the host's card in Settings > Remote hosts; each folder has its own group in the session list.
 - Switch Project moved from Cmd/Ctrl+Shift+P to Cmd/Ctrl+P. The Projects start page, which used Cmd/Ctrl+P, is in the Window menu and no longer has a shortcut.
+- The Android session list shows only the selected computer's sessions; sessions from before computers were recorded appear in an Other or older group instead of under every computer.
 
 ### Fixed
 <!-- Bug fixes go here -->
@@ -178,15 +184,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 <!-- New features go here -->
 - In December and January, an empty session can show a tip that opens Year in Review, for people with at least 20 sessions who have not opened the report yet.
-- Window > Remote Machines lists your other desktops, lets you browse their projects and any folder on their disk, and starts Claude sessions there that you can follow, prompt, cancel and answer from the desktop you are using; a folder the other desktop has never trusted is approved from your side, where you also choose how much the agent may do in it without asking, and a folder it has no window for is added to its open window's project list without changing what that window shows.
-- Settings > Advanced can turn off automatic update checks and downloads; Help > Check for Updates still works when it is off.
-- Android sessions have a model, effort and thinking control that changes the session on the desktop from your next prompt.
-- Android shows each computer's own projects, including Windows computers, can browse that computer's folders to start a session in any of them, lets you choose effort and thinking mode for the new session, and answers that computer's folder-trust prompt.
-- Settings > Account can share this desktop's sync key with another desktop by QR or code, so both read each other's synced sessions; the joining desktop keeps its previous key and republishes its recent sessions under the shared one.
 
 ### Changed
 <!-- Changes to existing functionality go here -->
-- The Android session list shows only the selected computer's sessions; sessions from before computers were recorded appear in an Other or older group instead of under every computer.
 
 ### Fixed
 <!-- Bug fixes go here -->

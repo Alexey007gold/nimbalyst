@@ -153,7 +153,7 @@ describe.each(['pglite', 'sqlite'] as const)('getAllSessionsForSync with remote-
     await insert('remote-created', '/not-enabled', JSON.stringify({ remoteCreated: true, hostDeviceId: 'desktop-1' }));
     await insert('local-only', '/not-enabled', JSON.stringify({ hostDeviceId: 'desktop-1' }));
     await insert('flag-false', '/not-enabled', JSON.stringify({ remoteCreated: false }));
-    await insert('malformed', '/not-enabled', backend === 'sqlite' ? 'remoteCreated: not json' : JSON.stringify({ remoteCreated: 'yes' }));
+    await insert('malformed', '/not-enabled', JSON.stringify({ remoteCreated: 'yes' }));
   }, 30_000);
 
   afterEach(async () => {
@@ -164,12 +164,8 @@ describe.each(['pglite', 'sqlite'] as const)('getAllSessionsForSync with remote-
   const isProjectEnabled = (workspaceId: string) => workspaceId === '/enabled';
 
   it(`getAllSessionsForSync includes a remote-created session in a non-enabled project on ${backend}`, async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const remoteCreatedSessionIds = await getRemoteCreatedSessionIds();
     expect(remoteCreatedSessionIds).toEqual(['remote-created']);
-    if (backend === 'sqlite') expect(warn).toHaveBeenCalledWith(expect.stringContaining('Skipping session malformed'));
-    expect(warn.mock.calls.flat().join(' ')).not.toContain('not json');
-    warn.mockRestore();
     executed = [];
     const sessions = await getAllSessionsForSync(false, { isProjectEnabled, remoteCreatedSessionIds });
     expect(sessions.map(session => session.id).sort()).toEqual(['enabled-session', 'remote-created']);

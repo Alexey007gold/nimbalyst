@@ -115,6 +115,7 @@ const CONTROLS = {
 
   'advanced.mode': { title: 'Application Mode', aliases: ['developer mode', 'standard mode'] },
   'advanced.update-channel': { title: 'Update Channel', aliases: ['alpha', 'stable', 'release channel', 'beta'] },
+  'advanced.auto-updates': { title: 'Check for and download updates automatically', aliases: ['auto update', 'automatic updates', 'background updates'] },
   'advanced.multi-project': { title: 'Multi-project Mode', aliases: ['project rail'] },
   'advanced.unlimited-projects': { title: 'Allow unlimited projects', aliases: ['project limit'], requires: 'advanced.multi-project' },
   'advanced.restore-projects': { title: "Restore last session's projects on launch", aliases: ['reopen projects', 'startup'] },

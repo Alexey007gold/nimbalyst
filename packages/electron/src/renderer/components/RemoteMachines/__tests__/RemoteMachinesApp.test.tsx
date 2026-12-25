@@ -47,7 +47,7 @@ beforeEach(() => {
     if (channel === 'ai:remoteHostProjects') return projects;
     return undefined;
   });
-  (window as any).electronAPI = { invoke, on: vi.fn(), setTitle: vi.fn() };
+  (window as any).electronAPI = { invoke, on: vi.fn(() => () => {}), setTitle: vi.fn() };
 });
 
 afterEach(() => {

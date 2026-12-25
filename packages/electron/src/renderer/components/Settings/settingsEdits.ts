@@ -193,6 +193,7 @@ const EDITS: Partial<Record<SettingId, EditDefinition>> = {
     (get) => get(restorePreviousProjectsAtom),
     (set, on) => set(restorePreviousProjectsAtom, on),
   ),
+  'advanced.auto-updates': advanced('autoUpdatesEnabled'),
   'advanced.usage-data': advanced('analyticsEnabled'),
   'advanced.spellcheck': advanced('spellcheckEnabled'),
   'advanced.chat-providers': advanced('showDirectChatProviders'),

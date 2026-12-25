@@ -450,7 +450,7 @@ export function AdvancedPanel() {
         <SettingsToggle
           checked={autoUpdatesEnabled}
           onChange={(checked) => updateSettings({ autoUpdatesEnabled: checked })}
-          name="Check for and download updates automatically"
+          settingId="advanced.auto-updates"
           description="When off, Nimbalyst does not check for updates in the background, download them, or install them when you quit. Help > Check for Updates still works."
         />
 

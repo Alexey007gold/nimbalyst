@@ -22,6 +22,7 @@ const { handlers, sandbox, host, load, electronApp } = vi.hoisted(() => ({
     }),
     queue: vi.fn(async () => ({ promptId: 'remote-1' })),
     cancel: vi.fn(async () => undefined),
+    onTrustRequest: vi.fn(() => () => {}),
     unwatched: 0,
   },
   // How many times the host service was asked for.
