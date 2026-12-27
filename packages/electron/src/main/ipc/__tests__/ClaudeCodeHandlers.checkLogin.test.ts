@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => {
     handlers,
     query: vi.fn(),
     accountInfo: vi.fn(),
+    close: vi.fn(),
     setupClaudeCodeEnvironment: vi.fn(() => ({ PATH: '/fake/path' })),
     resolveClaudeCodeExecutablePath: vi.fn(),
     sendEvent: vi.fn(),
@@ -63,9 +64,10 @@ describe('claude-code:check-login honesty', () => {
     mocks.handlers.clear();
     mocks.query.mockReset();
     mocks.accountInfo.mockReset();
+    mocks.close.mockReset();
     mocks.resolveClaudeCodeExecutablePath.mockReset();
     mocks.sendEvent.mockReset();
-    mocks.query.mockImplementation(() => ({ accountInfo: mocks.accountInfo }));
+    mocks.query.mockImplementation(() => ({ accountInfo: mocks.accountInfo, close: mocks.close }));
     registerClaudeCodeHandlers();
   });
 
@@ -100,5 +102,28 @@ describe('claude-code:check-login honesty', () => {
 
     expect(result.isLoggedIn).toBe(true);
     expect(result.email).toBe('user@example.com');
+  });
+
+  it('sends no prompt, so no model turn starts, and closes the session', async () => {
+    mocks.resolveClaudeCodeExecutablePath.mockReturnValue('/bundled/claude');
+    mocks.accountInfo.mockResolvedValue({ email: 'user@example.com' });
+
+    await invokeCheckLogin();
+
+    const { prompt } = mocks.query.mock.calls[0][0];
+    expect(typeof prompt).not.toBe('string');
+    const first = prompt[Symbol.asyncIterator]().next();
+    expect(await Promise.race([first, new Promise((resolve) => setTimeout(resolve, 10, 'idle'))])).toBe('idle');
+    expect(mocks.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes the session when the account lookup fails', async () => {
+    mocks.resolveClaudeCodeExecutablePath.mockReturnValue('/bundled/claude');
+    mocks.accountInfo.mockRejectedValue(new Error('signed out'));
+
+    const result = await invokeCheckLogin();
+
+    expect(result.isLoggedIn).toBe(false);
+    expect(mocks.close).toHaveBeenCalledTimes(1);
   });
 });

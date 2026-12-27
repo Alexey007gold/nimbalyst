@@ -8,6 +8,7 @@ import {
   type ClaudeSdkModelInfo,
 } from '@nimbalyst/runtime/ai/claudeAgentModelCatalog';
 import { logger } from '../../utils/logger';
+import { idlePromptStream } from './idlePromptStream';
 
 /**
  * Loads the Claude Agent model list from the bundled SDK
@@ -46,7 +47,7 @@ async function listModelsFromSdk(): Promise<readonly ClaudeSdkModelInfo[]> {
   });
   if (!pathToClaudeCodeExecutable) throw new Error('Bundled Claude runtime not found');
 
-  const session = query({ prompt: '', options: { env, pathToClaudeCodeExecutable, persistSession: false } });
+  const session = query({ prompt: idlePromptStream(), options: { env, pathToClaudeCodeExecutable, persistSession: false } });
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([

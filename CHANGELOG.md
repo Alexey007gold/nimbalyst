@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 <!-- Bug fixes go here -->
+- Checking your Claude login or loading the Claude model list no longer runs a hidden model turn that used your plan and could make up a request.
 - Changing the model, effort or mode of a session you control on another desktop now takes effect on that desktop instead of only changing the picker.
 - Switching projects in the rail no longer leaves a session stuck on "Loading sessions..." until you click it, and no longer resets the saved tabs and layout of the project you just left.
 - Android shows new messages in a session resumed after more than a week idle, after the history it already had, instead of stopping at the last message it cached.

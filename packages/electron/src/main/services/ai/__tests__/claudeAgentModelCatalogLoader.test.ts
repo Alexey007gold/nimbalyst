@@ -10,6 +10,11 @@ vi.mock('@nimbalyst/runtime/electron/claudeCodeEnvironment', () => ({
 }));
 vi.mock('@anthropic-ai/claude-agent-sdk', () => ({ query: vi.fn() }));
 
+import { query } from '@anthropic-ai/claude-agent-sdk';
+import {
+  resolveClaudeCodeExecutablePath,
+  setupClaudeCodeEnvironment,
+} from '@nimbalyst/runtime/electron/claudeCodeEnvironment';
 import {
   onClaudeAgentModelCatalogChanged,
   refreshClaudeAgentModelCatalog,
@@ -28,6 +33,21 @@ afterEach(() => {
 });
 
 describe('refreshClaudeAgentModelCatalog', () => {
+  it('reads the SDK list without sending a prompt, so no model turn starts', async () => {
+    vi.mocked(setupClaudeCodeEnvironment).mockReturnValue({ PATH: '/fake/path' });
+    vi.mocked(resolveClaudeCodeExecutablePath).mockReturnValue('/bundled/claude');
+    const close = vi.fn();
+    vi.mocked(query).mockReturnValue({ supportedModels: async () => [opus('5.6')], close } as unknown as ReturnType<typeof query>);
+
+    expect(await refreshClaudeAgentModelCatalog({ force: true })).toBe(true);
+
+    const prompt = vi.mocked(query).mock.calls[0][0].prompt as AsyncIterable<unknown>;
+    expect(typeof prompt).not.toBe('string');
+    const first = prompt[Symbol.asyncIterator]().next();
+    expect(await Promise.race([first, new Promise((resolve) => setTimeout(resolve, 10, 'idle'))])).toBe('idle');
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
   it('loads the SDK list, announces a change once, and re-reads only when forced or stale', async () => {
     let now = 1_000;
     let answer = [opus('5.5')];

@@ -6,6 +6,7 @@ import { setupClaudeCodeEnvironment, resolveClaudeCodeExecutablePath, resolveNat
 import { AnalyticsService } from "../services/analytics/AnalyticsService.ts";
 import { safeHandle } from '../utils/ipcRegistry';
 import { buildLayeredClaudeCliEnvironment, terminalCommandEnvAssignments } from '../services/ai/claudeCliEnvironment';
+import { idlePromptStream } from '../services/ai/idlePromptStream';
 
 // Use IPC component logger for this file
 const log = logger.ipc;
@@ -102,15 +103,12 @@ export function registerClaudeCodeHandlers() {
         pathToClaudeCodeExecutable: nativeBinaryPath,
       };
 
-      // Call query with proper signature: { prompt, options }
-      // Use empty string prompt - SDK will write it directly without async iteration
       const session = query({
-        prompt: '',
+        prompt: idlePromptStream(),
         options
       });
 
-      // Get account info
-      const accountInfo = await session.accountInfo();
+      const accountInfo = await session.accountInfo().finally(() => session.close());
 
       // If we got account info, user is logged in
       if (accountInfo && accountInfo.email) {
